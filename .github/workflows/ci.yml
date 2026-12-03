@@ -1,0 +1,29 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Offline suite — the whole edit flow
+        run: node test/offline.mjs
+      - name: Offline suite — hardening checks
+        run: node test/features.mjs
+      - name: Manifest and patch parse
+        run: |
+          node -e "const p=require('./package.json'); for (const k of ['name','version','license','dsh','exports','files']) if (!(k in p)) throw new Error('missing '+k)"
+          node --check index.js
+      - name: Package contents
+        run: npm pack --dry-run

@@ -1,0 +1,49 @@
+# Freehand preset: a DSH composition of Microsoft Research's Freehand harness
+# (arXiv:2612.02442, https://github.com/microsoft/FreeHand).
+#
+# Kept: one descriptive prompt, one bash tool whose timeout the model sets, a context file the model
+# edits, and a per-turn meter line. Omitted on purpose: file/edit/search tools, todo, plan mode,
+# goals, subagents, skills, web tools, and every compaction or auto-prune row. The model works
+# through the shell and manages its own context; nothing else is decided for it.
+- insert:
+    - id: preset-freehand
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: freehand
+        name: Freehand
+        description: 一次 bash、一份模型自己编辑的上下文文件、每轮一行上下文用量。其余一切由模型决定。
+        order: 3.5
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              # The whole system prompt. `complete` drops every other section: no harness identity,
+              # no tool guidance, no workflow rules, no reminders from the prompt.
+              complete: true
+              prefix: |-
+                You are a coding agent. You run inside a minimal framework: one loop that sends this conversation to you, executes the tools you call, and appends their results. Nothing else is decided for you. How you approach the task, how you use your context, and so on are all yours to manage. We do not restrict how you complete the task; your goal is to complete it as efficiently and accurately as possible, giving it your best effort.
+
+                Tool: bash. Every command sets its own timeout with timeoutMs.
+
+                Your context is a file: .freehand/context.json in your working directory. The framework rewrites it after every turn with the messages you will be sent. Read it, and edit it with any tool you like: change an item's text to replace it, drop items you no longer need, or add an item with "replaces": [startSeq, endSeq] to swap a span for your own summary. If the file changes, your version is what gets sent next. The file's "how_to_edit" field states the exact rules the framework enforces.
+
+                After every turn the framework appends one line with the turn number, the current context size, the tokens and elapsed time so far, and how many edits you have made. When the task is done, reply without calling a tool: that reply ends the task, so say what was produced and where.
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+            config:
+              # Freehand's shell takes a command and a timeout and nothing else: no background-job
+              # parameters, and a timed-out command is killed instead of promoted to a job whose id
+              # the model could not collect anyway (that tool is not in this preset).
+              enableRunInBackground: false
+              promoteOnTimeout: false
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+            config:
+              enableRunInBackground: false
+              promoteOnTimeout: false
+          - id: freehand-context
+            name: 'dsh-freehand'
+            config:
+              file: .freehand/context.json

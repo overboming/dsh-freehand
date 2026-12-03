@@ -1,0 +1,49 @@
+{
+  "name": "dsh-freehand",
+  "version": "0.1.0",
+  "description": "DeepSeek Harness agent preset with one shell, a context file the model edits itself, and one context-meter line per turn.",
+  "license": "MIT",
+  "author": "Zhang Chen",
+  "type": "module",
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "cordis",
+    "plugin",
+    "preset",
+    "agent",
+    "context",
+    "freehand"
+  ],
+  "engines": {
+    "dsh": ">=0.2.2-rc.5 <0.3.0",
+    "node": ">=20"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "exports": {
+    ".": "./index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs/DETAIL.md",
+    "docs/how-it-works.md",
+    "icon.svg",
+    "README.md",
+    "README.zh-CN.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node test/offline.mjs && node test/features.mjs",
+    "pack:check": "npm pack --dry-run"
+  }
+}
