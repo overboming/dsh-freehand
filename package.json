@@ -45,5 +45,13 @@
   "scripts": {
     "test": "node test/offline.mjs && node test/features.mjs",
     "pack:check": "npm pack --dry-run"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/overboming/dsh-freehand.git"
+  },
+  "homepage": "https://github.com/overboming/dsh-freehand",
+  "bugs": {
+    "url": "https://github.com/overboming/dsh-freehand/issues"
   }
 }

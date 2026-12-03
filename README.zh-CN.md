@@ -5,6 +5,8 @@
 <sub>移植自微软研究院的 <a href="https://arxiv.org/abs/2612.02442">Freehand</a> 框架（arXiv:2612.02442，<a href="https://github.com/microsoft/FreeHand">microsoft/FreeHand</a>）。</sub><br /><br />
 <a href="https://www.npmjs.com/package/dsh-freehand"><img alt="npm version" src="https://img.shields.io/npm/v/dsh-freehand" /></a>
 <a href="https://www.npmjs.com/package/dsh-freehand"><img alt="npm downloads" src="https://img.shields.io/npm/dm/dsh-freehand" /></a>
+<a href="https://github.com/overboming/dsh-freehand/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/overboming/dsh-freehand/actions/workflows/ci.yml/badge.svg" /></a>
+<a href="https://github.com/overboming/dsh-freehand/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/overboming/dsh-freehand?style=social" /></a>
 <a href="https://opensource.org/licenses/MIT"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg" /></a>
 <img alt="DSH 0.2.2-rc.5+" src="https://img.shields.io/badge/DSH-0.2.2--rc.5%2B-4d6bfe" />
 </div>
@@ -13,7 +15,7 @@
   <b>简体中文</b> · <a href="./README.md">English</a>
 </div>
 
----
+<img src="./docs/social-preview.png" alt="dsh-freehand —— 给 DeepSeek Harness 的 Freehand 预设" width="100%" />
 
 主流 harness 会在模型看到任务之前就替它决定许多事：prompt 规定工作流、工具集与超时规定怎么动手、阈值压缩规定记住什么。Freehand 的主张是——这些预设对弱模型是拐杖，对强模型是笼子。它只留三样东西：
 
@@ -33,7 +35,13 @@ dsh plugin --profile web add dsh-freehand
 
 或在网页版 / 桌面版里打开 **Plugins → Add plugin**，搜索 `dsh-freehand` 安装。本地开发时，在那个向导里指向本仓库目录即可。
 
-然后新建会话，在「Agent 预设」里选 **Freehand**（它排在「极简模式」后面）。需要 DSH `0.2.2-rc.5` 及以上（`0.2.x` 线）。
+然后新建会话，在「Agent 预设」里选 **Freehand**（它排在「极简模式」后面）。
+
+| 插件 | DSH |
+| --- | --- |
+| `0.1.x` | `0.2.x`（已验证 `0.2.2-rc.5`） |
+
+`0.x` 的 caret 不跨 minor，所以一个插件 minor 服务一条 DSH minor 线：DSH 到 `0.3` 时本插件出 `0.2.0`，`engines.dsh` 同步跟进。正式版发到 npm 的 `latest`；预发布发到 `alpha`，`latest` 始终停在最近一个稳定版。
 
 ## 上下文文件
 

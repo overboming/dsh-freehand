@@ -1,0 +1,82 @@
+name: release
+
+# Publishing runs from a tag, not from a branch: pushing `v0.1.0` (after the version in
+# package.json says 0.1.0) tests the plugin, publishes to npm and opens the GitHub release.
+#
+# npm side, one time: on npmjs.com open this package's Settings → Publishing access →
+# Trusted Publishers → Add: provider GitHub Actions, owner <github-user>, repository
+# dsh-freehand, workflow filename release.yml, environment blank. No NPM_TOKEN secret is
+# needed; npm exchanges the workflow's OIDC token for a short-lived credential and attaches
+# provenance to the tarball.
+#
+# Dist-tag policy: `0.2.0` publishes as `latest`; a prerelease such as `0.2.0-alpha.1`
+# publishes under `alpha` (any label after the first `-` is used), so `latest` keeps pointing
+# at the last stable cut for older DSH lines.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+  id-token: write
+
+concurrency:
+  group: npm-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: Tag must match package.json
+        run: |
+          version="v$(node -p "require('./package.json').version")"
+          if [ "${GITHUB_REF_NAME}" != "$version" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match package version ${version}"
+            exit 1
+          fi
+
+      - name: Offline suites
+        run: |
+          node test/offline.mjs
+          node test/features.mjs
+
+      - name: Manifest and syntax
+        run: |
+          node --check index.js
+          node -e "const p=require('./package.json'); for (const k of ['name','version','license','dsh','exports','files']) if (!(k in p)) throw new Error('missing '+k)"
+
+      - name: Publish
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          case "$version" in
+            *-*) tag="${version#*-}"; tag="${tag%%.*}" ;;
+            *) tag=latest ;;
+          esac
+          echo "publishing $version under dist-tag $tag"
+          npm publish --tag "$tag" --access public
+
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            echo "release ${GITHUB_REF_NAME} already exists"
+            exit 0
+          fi
+          prerelease=""
+          case "$(node -p "require('./package.json').version")" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "${GITHUB_REF_NAME}" \
+            --title "dsh-freehand ${GITHUB_REF_NAME}" \
+            --generate-notes \
+            $prerelease

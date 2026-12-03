@@ -35,5 +35,5 @@ First public release: the Freehand preset for DeepSeek Harness, ported from
 - Offline test suites (`test/offline.mjs`, `test/features.mjs`) driving the plugin against a session
   stand-in with surface semantics matching `@deepseek-ai/dsh-session`.
 
-[Unreleased]: https://github.com/OWNER/dsh-freehand/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/OWNER/dsh-freehand/releases/tag/v0.1.0
+[Unreleased]: https://github.com/overboming/dsh-freehand/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/overboming/dsh-freehand/releases/tag/v0.1.0

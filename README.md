@@ -5,6 +5,8 @@
 <sub>A port of Microsoft Research's <a href="https://arxiv.org/abs/2612.02442">Freehand</a> harness (arXiv:2612.02442, <a href="https://github.com/microsoft/FreeHand">microsoft/FreeHand</a>).</sub><br /><br />
 <a href="https://www.npmjs.com/package/dsh-freehand"><img alt="npm version" src="https://img.shields.io/npm/v/dsh-freehand" /></a>
 <a href="https://www.npmjs.com/package/dsh-freehand"><img alt="npm downloads" src="https://img.shields.io/npm/dm/dsh-freehand" /></a>
+<a href="https://github.com/overboming/dsh-freehand/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/overboming/dsh-freehand/actions/workflows/ci.yml/badge.svg" /></a>
+<a href="https://github.com/overboming/dsh-freehand/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/overboming/dsh-freehand?style=social" /></a>
 <a href="https://opensource.org/licenses/MIT"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg" /></a>
 <img alt="DSH 0.2.2-rc.5+" src="https://img.shields.io/badge/DSH-0.2.2--rc.5%2B-4d6bfe" />
 <img alt="Tests" src="https://img.shields.io/badge/tests-offline%20%C2%B7%2020%20checks-brightgreen" />
@@ -14,7 +16,7 @@
   <a href="./README.zh-CN.md">简体中文</a> · <b>English</b>
 </div>
 
----
+<img src="./docs/social-preview.png" alt="dsh-freehand — a Freehand agent preset for DeepSeek Harness" width="100%" />
 
 Mainstream agent harnesses decide a great deal before the model has seen the task: prompts prescribe
 a workflow, tool suites and timeouts fix how to act, and threshold compaction decides what to
@@ -40,7 +42,16 @@ or, in the Web or Desktop app, open **Plugins → Add plugin**, paste `dsh-freeh
 For a local checkout, point that wizard at the repository directory instead.
 
 Then start a new session and choose **Freehand** in the Agent preset list — it sits right after
-**Minimal**. Requires DSH `0.2.2-rc.5` or newer (`0.2.x`).
+**Minimal**.
+
+| Plugin | DSH |
+| --- | --- |
+| `0.1.x` | `0.2.x` (`0.2.2-rc.5` verified) |
+
+The caret range of a `0.x` release does not span a minor version, so one plugin minor serves one DSH
+minor line: when DSH moves to `0.3`, this plugin gets a `0.2.0` with a matching `engines.dsh`. Stable
+versions publish to npm's `latest`; a prerelease publishes under `alpha`, so `latest` keeps pointing
+at the last stable cut.
 
 ## The context file
 

@@ -1,57 +1,68 @@
 # Releasing
 
-Maintainer notes. Nothing here runs in CI.
+Maintainer notes. Publishing is driven by a tag, so a release is three commands and no local
+`npm publish`.
 
-## One-time account setup
+## One-time setup
 
-The machine's `npm` points at a private mirror, so publishing to the public registry needs an
-explicit `--registry`, and GitHub needs an authenticated client.
+**npm (once per package).** On <https://www.npmjs.com/package/dsh-freehand> → *Settings* →
+*Publishing access* → *Trusted Publishers* → *Add trusted publisher*:
 
-```sh
-# GitHub CLI (repo creation + push without hand-editing a remote)
-brew install gh
-gh auth login            # GitHub.com → HTTPS → "Login with a web browser"
+| Field | Value |
+| --- | --- |
+| Provider | GitHub Actions |
+| Organization or user | `overboming` |
+| Repository | `dsh-freehand` |
+| Workflow filename | `release.yml` |
+| Environment | *(blank)* |
 
-# npm, against the public registry
-npm login --registry=https://registry.npmjs.org
-npm whoami --registry=https://registry.npmjs.org
-```
+No `NPM_TOKEN` secret is created: the workflow exchanges its OIDC token for a short-lived publish
+credential and attaches provenance to the tarball. This machine's `npm` points at a private mirror,
+which is why the release runs in Actions against `registry.npmjs.org` rather than locally.
 
-The package name `dsh-freehand` was free on `registry.npmjs.org` when this repository was prepared;
-check again before the first publish: `npm view dsh-freehand version --registry=https://registry.npmjs.org`.
+**GitHub (once).** Nothing to configure: `.github/workflows/release.yml` uses the default
+`GITHUB_TOKEN` to open the release.
 
-## Create the repository and push
-
-```sh
-cd dsh-freehand
-gh repo create dsh-freehand --public --source=. --remote=origin --push
-```
-
-Then substitute `OWNER` in `CHANGELOG.md` and `package.json` (the `repository`, `homepage` and `bugs`
-fields) with the account or organisation that owns the repository, add the GitHub badges to both
-READMEs, and commit:
+## Cut a release
 
 ```sh
-git add -A && git commit -m "docs: point metadata at the published repository"
+# 1. bump the version and describe it
+npm version patch --no-git-tag-version    # or minor / major; edit CHANGELOG.md by hand
+git commit -am "chore: release 0.1.1"
 git push
+
+# 2. tag it — this is what publishes
+git tag v0.1.1
+git push origin v0.1.1
 ```
 
-## Publish to npm
+The workflow then:
+
+1. refuses to continue unless the tag equals `v$(package.json version)`;
+2. runs both offline suites and `node --check index.js`;
+3. publishes to npm under `latest` (or under the prerelease label — `0.2.0-alpha.1` publishes as
+   `alpha`) with provenance;
+4. opens a GitHub release titled `dsh-freehand vX.Y.Z` with generated notes, marked prerelease when
+   the version has a suffix.
+
+## Before the first tag
+
+`gh repo create dsh-freehand --public --source=. --remote=origin --push` creates the repository; the
+npm trusted publisher above must name it before the first `v*` tag is pushed, or the publish step
+fails with `403`.
+
+Want to publish by hand instead (a machine already logged into the public registry)?
 
 ```sh
-npm test                                        # offline suites must pass first
-npm pack --dry-run                              # inspect the tarball contents
-npm publish --registry=https://registry.npmjs.org
+npm test
+npm pack --dry-run
+npm publish --registry=https://registry.npmjs.org --access public
 ```
 
-`files` in `package.json` decides what ships: the plugin (`index.js`), the patch, locale, icon, docs
-and the two READMEs. The tests, the CI workflow and the icon source stay out of the tarball.
+## Versioning policy
 
-## Versioning
-
-- `0.1.0` — first public release, matching DSH `0.2.2-rc.5`.
-- A caret range never spans a minor version, so a plugin build serves one DSH minor line. When DSH
-  moves to a new minor, publish a new plugin minor with a matching `engines.dsh` and say so in the
-  README, exactly as the other DSH plugins do.
-- Tag releases: `git tag v0.1.0 && git push --tags`, and keep `CHANGELOG.md` current — the links at
-  its bottom assume `github.com/OWNER/dsh-freehand`.
+- `0.1.0` — first public release, DSH `0.2.2-rc.5`.
+- A caret range never spans a minor version, so one plugin minor serves one DSH minor line. When DSH
+  moves to `0.3`, publish a plugin `0.2.0` with a matching `engines.dsh` and say so in both READMEs.
+- Keep `CHANGELOG.md` current: its comparison links and the release notes both point at
+  `github.com/overboming/dsh-freehand`.
