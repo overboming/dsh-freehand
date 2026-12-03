@@ -41,6 +41,12 @@ dsh plugin --profile web add dsh-freehand
 or, in the Web or Desktop app, open **Plugins → Add plugin**, paste `dsh-freehand`, and install.
 For a local checkout, point that wizard at the repository directory instead.
 
+Until the package is on npm, the repository installs straight from git — the same bundle, no registry:
+
+```sh
+dsh plugin --profile web add github:overboming/dsh-freehand
+```
+
 Then start a new session and choose **Freehand** in the Agent preset list — it sits right after
 **Minimal**.
 

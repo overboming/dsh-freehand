@@ -35,6 +35,12 @@ dsh plugin --profile web add dsh-freehand
 
 或在网页版 / 桌面版里打开 **Plugins → Add plugin**，搜索 `dsh-freehand` 安装。本地开发时，在那个向导里指向本仓库目录即可。
 
+包还没上 npm 之前，可以直接从 git 装（同一份 bundle，不走 registry）：
+
+```sh
+dsh plugin --profile web add github:overboming/dsh-freehand
+```
+
 然后新建会话，在「Agent 预设」里选 **Freehand**（它排在「极简模式」后面）。
 
 | 插件 | DSH |
