@@ -45,7 +45,7 @@ const DEFAULTS = {
   file: '.freehand/context.json',
   /** Isolate each session under `.freehand/<sessionId>/context.json` to prevent concurrent overwrites. */
   sessionScoped: true,
-  /** Append the per-turn meter line. */
+  /** Append the meter line after every step, i.e. after every model call. */
   meter: true,
   /** Longest text one item keeps in the file; 0 keeps everything. */
   maxItemChars: 0,
@@ -65,6 +65,12 @@ const DEFAULTS = {
   gitExclude: true,
   /** Suppress Host-level `repeat-tool-reminder` injections on Freehand agents. */
   suppressRepeatReminder: true,
+  /**
+   * Per-million-token price table shown in the meter's cost column:
+   * `{ input, output, cacheRead, cacheWrite, currency }`. `cacheRead` and `cacheWrite` fall back to
+   * `input`; `currency` labels the number (host-reported `usage.costUsd` is USD and uses `$`).
+   */
+  prices: null,
 }
 
 const HOW_TO_EDIT = [
@@ -743,7 +749,7 @@ function ensureGitExclude(start) {
   }
 }
 
-/** The one-line meter the model reads at the end of a turn. */
+/** The one-line meter the model reads after every step, i.e. after every model call. */
 function meterText(state, turn, step) {
   const meter = state.meter ?? { contextTokens: 0 }
   const window = meter.contextWindow
@@ -779,8 +785,13 @@ function meterText(state, turn, step) {
       + (state.usage.cacheWrite / 1e6) * state.prices.cacheWrite
       + (state.usage.output / 1e6) * state.prices.output
     : state.usage.costUsd
-  if (cost > 0) parts.push(`$${cost.toFixed(2)}`)
-  if (step === 1) parts.push(`context file: ${displayContextPath(state)}`)
+  // `prices.currency` labels a configured price table (DeepSeek publishes CNY); the host's own
+  // `usage.costUsd` is USD, so the default symbol stays `$`.
+  if (cost > 0) parts.push(`${state.currency}${cost.toFixed(2)}`)
+  // Every line, not just the first of a turn: in DSH a turn is one user message and can run for a
+  // hundred steps, and upstream Freehand names its transcript path in the system prompt so the
+  // affordance never goes stale mid-task. Repeating it here is what that amounts to in this host.
+  parts.push(`context file: ${displayContextPath(state)}`)
   const lines = [parts.join(' | ')]
   if (state.status !== null && state.statusFresh) lines.push(`[freehand] ${state.status}`)
   return lines.join('\n')
@@ -801,6 +812,8 @@ export function apply(ctx, config = {}) {
       cacheRead: Number(config.prices.cacheRead ?? config.prices.input ?? 0),
       cacheWrite: Number(config.prices.cacheWrite ?? config.prices.input ?? 0),
     }
+  /** Symbol for the meter's cost column: a price table may be in any currency; host cost is USD. */
+  const currency = prices === null ? '$' : String(config.prices.currency ?? '$')
   const shellCandidates = Array.isArray(options.keepTools) && options.keepTools.length > 0
     ? options.keepTools
     : process.platform === 'win32' ? ['pwsh', 'bash'] : ['bash', 'pwsh']
@@ -890,6 +903,7 @@ export function apply(ctx, config = {}) {
       workspace: cwd,
       tokenMeter: serviceOf('tokenMeter'),
       prices,
+      currency,
       view: null,
       written: null,
       blocked: null,

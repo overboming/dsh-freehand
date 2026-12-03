@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.2] — 2026-12-03
+
+Aligned the model-facing guidance with upstream Freehand after a sentence-by-sentence comparison
+against `microsoft/FreeHand/src/freehand/prompt.md` and Appendix B of arXiv:2612.02442.
+
+### Changed
+
+- The context file path now appears on **every** meter line instead of only on `step === 1`. Upstream names `transcript.json` inside the system prompt, so every model call sees the affordance; in DSH one turn is one user input and can run a hundred steps, so a path mentioned once per turn was effectively gone for the rest of the task.
+- The prompt and the preset description say "after every model call" instead of "after every turn". Upstream's *turn* is one model call plus its tool runs (it increments `turn` right before `call_model()` and appends the footer after the tool results), which is a DSH *step*; the behaviour already matched, only the vocabulary did not.
+- The prompt now names the file's location directly (`.freehand/<session id>/context.json`) and folds "reorder a section" into the listed `"replaces"` operation. No rule for *when* to curate was added: upstream activation scales with the model-call count on its own, with no prompt rules on when to prune, and this port keeps that silence.
+
+### Added
+
+- `prices.currency` labels the meter's cost column, because a provider table may not be in dollars (host-reported `usage.costUsd` stays `$`).
+- The preset now configures DeepSeek's published **peak**-hour prices for `deepseek-flash` (`¥2` uncached input, `¥0.04` cache read, `¥8` output per million tokens; `cacheWrite` at the cache-read price, as DeepSeek bills no separate cache-write; off-peak is exactly half), so the footer carries the money signal upstream's footer always had.
+- Parity checks for the repeated path and the currency label (`test/parity.mjs`).
+
 ## [0.1.1] — 2026-12-03
 
 ### Added

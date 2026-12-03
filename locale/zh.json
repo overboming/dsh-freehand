@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Freehand 模式",
-    "description": "新增 Freehand 预设：只给一个 bash 工具、一份模型自己编辑的上下文文件，以及每轮一行上下文用量。",
+    "description": "新增 Freehand 预设：只给一个 bash 工具、一份模型自己编辑的上下文文件，以及每次模型调用一行上下文用量。",
     "detail": "docs/DETAIL.md"
   }
 }

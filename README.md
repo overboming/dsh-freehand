@@ -25,9 +25,9 @@ keeps exactly three things:
 
 | Pillar | In this preset |
 | --- | --- |
-| **A short descriptive prompt** | ~285 words describing only how the runtime works, registered with `complete: true` — no harness identity, no workflow, no reminders |
+| **A short descriptive prompt** | ~300 words (the paper's are 202) describing only how the runtime works, registered with `complete: true` — no harness identity, no workflow, no reminders |
 | **One shell** | `bash` (or `pwsh` on a composition that mounts only that), with a `timeoutMs` the model picks per command; every other tool a Host injects is restricted away |
-| **A meter, and its own memory** | the conversation is a file the model edits; every turn ends with one line carrying the context size, tokens, elapsed time, and how much it grew since the last curation |
+| **A meter, and its own memory** | the conversation is a file the model edits; every model call ends with one line carrying the context size, tokens, cost, elapsed time, how much it grew since the last curation, and the path of that file |
 
 Deliberately absent: file/search/todo/plan/goal/subagent/skill/web tools, and both compaction rows
 (`compaction-basic`, `tool-result-pruner`) that the paper's experiments single out.
@@ -61,7 +61,7 @@ at the last stable cut.
 
 ## The context file
 
-`<workspace>/.freehand/<sessionId>/context.json` (by default, isolated per session and reported as `context file:` on step 1) mirrors the messages that will be sent, in order, each with the
+`<workspace>/.freehand/<sessionId>/context.json` (isolated per session by default, with its exact path repeated as `context file:` on every meter line) mirrors the messages that will be sent, in order, each with the
 durable id it came from:
 
 ```json
@@ -112,12 +112,23 @@ wrote it, so it can fix it and the edit applies on the next turn.
 ## The meter line
 
 ```
-[freehand] turn 4, step 7 | context 58,400 tokens (5.8% of 1,000,000), +8.7k since last edit | 74k in (46k cached) 2.9k out | 6.1 min elapsed | 1 context edit (last 75k -> 50k)
+[freehand] turn 4, step 7 | context 58,400 tokens (5.8% of 1,000,000), +8.7k since last edit | 74k in (46k cached) 2.9k out | 6.1 min elapsed | 1 context edit (last 75k -> 50k) | ¥1.94 | context file: .freehand/session-2f1a/context.json
 ```
 
 It is an ordinary user message, so the model may keep it, shorten it, or prune it too. Only the
 growing side of the figure matters for the decision it is there to support: *is this context worth
-curating yet?*
+curating yet?* The cost column comes from `config.prices` (the preset ships DeepSeek's published
+peak-hour prices, in CNY) and falls back to the host's own `usage.costUsd`, in dollars.
+
+**One line per model call.** Upstream Freehand calls one model call plus its tool runs a "turn",
+increments it immediately before the call, and appends the footer after that turn's tool runs — so
+upstream's *turn* is a DSH *step*. Since DSH reserves "turn" for one user input, the prompt says
+"after every model call" and the line prints both numbers. Carrying the path on every line is the
+equivalent of upstream naming `transcript.json` in the system prompt: a DSH turn can run a hundred
+steps, and an affordance mentioned once per user input goes stale inside a long one.
+The paper reports activation rising with the *turn* count on its own behaviour — 0.2% of short
+AutomationBench tasks edited, 59–64% on 63–110-turn Terminal-Bench Science — with no rules on when
+to prune, and this port keeps that: nothing here tells the model when to curate.
 
 ## Workspace hygiene
 
@@ -134,7 +145,7 @@ The preset mounts the plugin with defaults; override them on the `freehand-conte
 | --- | --- | --- |
 | `file` | `.freehand/context.json` | context file path/template, relative to the session working directory (supports `{sessionId}`) |
 | `sessionScoped` | `true` | isolate each session under `.freehand/<sessionId>/context.json` so concurrent sessions never collide |
-| `meter` | `true` | append the per-turn meter line |
+| `meter` | `true` | append the meter line after every model call (a DSH step) |
 | `maxItemChars` | `0` | truncate long item text in the file only (0 keeps everything) |
 | `maxBase64TextChars` | `2048` | refuse text that looks like a pasted base64 payload (0 disables) |
 | `maxImageBytes` | `10485760` | max bytes per local image referenced via `"images": [...]` (0 disables) |
@@ -142,7 +153,7 @@ The preset mounts the plugin with defaults; override them on the `freehand-conte
 | `keepTools` | platform default | shell names to keep, tried in order (`['bash','pwsh']`, or `['pwsh','bash']` on Windows) |
 | `gitExclude` | `true` | record `.freehand/` in `.git/info/exclude` |
 | `suppressRepeatReminder` | `true` | filter out Host-level `repeat-tool-reminder` injections on Freehand agents |
-| `prices` | `null` | `{ input, output, cacheRead, cacheWrite }` per million tokens (`cacheRead`/`cacheWrite` default to `input`); overrides host-reported cost when set |
+| `prices` | `null` (the preset sets DeepSeek peak prices) | `{ input, output, cacheRead, cacheWrite, currency }` per million tokens (`cacheRead`/`cacheWrite` default to `input`, `currency` to `$`); overrides host-reported cost when set |
 
 ## Limits
 
@@ -150,7 +161,7 @@ The preset mounts the plugin with defaults; override them on the `freehand-conte
 - Existing items cannot be reordered in place on a DSH surface; moving an item past another is refused with instructions to rewrite the span via `"replaces": [startSeq, endSeq]`.
 - Shell `maxTimeoutMs` (default 10 min) is owned by the Host's `@deepseek-ai/dsh-bash-local` service rather than `dsh-tool-bash`; raise `maxTimeoutMs` to `86400000` in your DSH profile if you need 24h commands.
 - Editing the plugin itself needs a DSH restart — the Host reuses the module generation it already imported.
-- DSH `0.2.x` keeps no universal USD price table; set `config.prices` on the `freehand-context` row if your provider does not attach per-step cost to `usage`.
+- DSH `0.2.x` keeps no universal price table. The preset sets `config.prices` to DeepSeek's published **peak**-hour prices for `deepseek-flash` (`¥2` uncached input, `¥0.04` cache read, `¥8` output per million tokens; off-peak is exactly half). On another route, override that row with that provider's table or delete it to fall back to host-reported `usage.costUsd` in USD.
 
 ## Tests
 

@@ -21,9 +21,9 @@
 
 | 支柱 | 本预设里的形态 |
 | --- | --- |
-| **一段描述性 prompt** | 约 285 词，只讲运行时怎么工作，用 `complete: true` 注册为**整个** system prompt：没有 harness 身份、没有工作流、没有任何提醒 |
+| **一段描述性 prompt** | 约 300 词（论文那份 202 词），只讲运行时怎么工作，用 `complete: true` 注册为**整个** system prompt：没有 harness 身份、没有工作流、没有任何提醒 |
 | **一个 shell** | `bash`（只挂 pwsh 的组合里就是 `pwsh`），每条命令的超时由模型自己给；Host 注入到每个组合里的其他工具一律裁掉 |
-| **一块表 + 自己的记忆** | 对话是一份模型可以编辑的文件；每轮末尾一行状态，包含上下文大小、token、耗时，以及「距上次整理又涨了多少」 |
+| **一块表 + 自己的记忆** | 对话是一份模型可以编辑的文件；**每次模型调用**后一行状态，包含上下文大小、token、费用、耗时、「距上次整理又涨了多少」，以及那个文件的路径 |
 
 故意不挂：文件/搜索/todo/计划/目标/子代理/技能/联网这些工具，以及 `compaction-basic`、`tool-result-pruner` 这两行——它们正是论文实验里被点名批评的阈值自动压缩。
 
@@ -51,7 +51,7 @@ dsh plugin --profile web add github:overboming/dsh-freehand
 
 ## 上下文文件
 
-`<工作区>/.freehand/<sessionId>/context.json`（默认按会话隔离，首轮 meter 的 `context file:` 会给出精确路径）会镜像「即将发出去的消息」，按顺序排列，每条带着它来自的持久 id：
+`<工作区>/.freehand/<sessionId>/context.json`（默认按会话隔离，精确路径在**每一行** meter 的 `context file:` 里重复给出）会镜像「即将发出去的消息」，按顺序排列，每条带着它来自的持久 id：
 
 ```json
 {
@@ -92,10 +92,12 @@ DSH 的请求在发出前就被冻结了，所以文件不可能直接替换请�
 ## 那行表
 
 ```
-[freehand] turn 4, step 7 | context 58,400 tokens (5.8% of 1,000,000), +8.7k since last edit | 74k in (46k cached) 2.9k out | 6.1 min elapsed | 1 context edit (last 75k -> 50k)
+[freehand] turn 4, step 7 | context 58,400 tokens (5.8% of 1,000,000), +8.7k since last edit | 74k in (46k cached) 2.9k out | 6.1 min elapsed | 1 context edit (last 75k -> 50k) | ¥1.94 | context file: .freehand/session-2f1a/context.json
 ```
 
-它只是一条普通 user 消息，模型可以留着、缩短，甚至当垃圾删掉。真正支撑决策的是「涨」的那部分：**这些上下文现在值不值得整理一次。**
+它只是一条普通 user 消息，模型可以留着、缩短，甚至当垃圾删掉。真正支撑决策的是「涨」的那部分：**这些上下文现在值不值得整理一次。**费用那一列来自 `config.prices`（预设里配的是 DeepSeek 官方**高峰**时段价，人民币），没配就回落到宿主上报的 `usage.costUsd`（美元）。
+
+**一行 = 一次模型调用。** 上游 Freehand 把「一次模型调用 + 它跑掉的命令」叫作一个 *turn*：`turn` 在调用前自增，那行状态在该轮工具跑完后追加——所以上游的 turn 等于 DSH 的 step。DSH 里 turn 是一条用户输入，因此 prompt 写的是「after every model call」，那行表同时给出 turn 和 step 两个编号。路径每行都带上，对应的是上游把 `transcript.json` 写进 system prompt：DSH 一个 turn 能跑上百步，只在每轮第一次提到的能力会在长任务里过期。论文自己的统计也说明激活率跟着 turn 数走（AutomationBench 约 14 轮 → 0.2% 的任务整理过，Terminal-Bench Science 63–110 轮 → 59–64%），而且**没有任何「何时该整理」的规则**——这个预设同样不加。
 
 ## 工作区卫生
 
@@ -109,7 +111,7 @@ DSH 的请求在发出前就被冻结了，所以文件不可能直接替换请�
 | --- | --- | --- |
 | `file` | `.freehand/context.json` | 上下文文件路径/模板（相对会话工作目录，支持 `{sessionId}` 占位符） |
 | `sessionScoped` | `true` | 按会话隔离为 `.freehand/<sessionId>/context.json`，避免并发会话互相覆盖 |
-| `meter` | `true` | 是否每轮追加那行表 |
+| `meter` | `true` | 是否在每次模型调用（DSH 的 step）后追加那行表 |
 | `maxItemChars` | `0` | 只在文件里截断超长条目（0 = 不截断） |
 | `maxBase64TextChars` | `2048` | 看起来像 base64 粘贴体的文本直接拒绝（0 = 关闭） |
 | `maxImageBytes` | `10485760` | `"images": [...]` 单张图片体积上限字节数（0 = 关闭） |
@@ -117,7 +119,7 @@ DSH 的请求在发出前就被冻结了，所以文件不可能直接替换请�
 | `keepTools` | 按平台 | 保留的 shell 名，按顺序尝试（`['bash','pwsh']`，Windows 上是 `['pwsh','bash']`） |
 | `gitExclude` | `true` | 把 `.freehand/` 写进 `.git/info/exclude` |
 | `suppressRepeatReminder` | `true` | 在 Freehand 预设代理上过滤宿主级 `repeat-tool-reminder` 注入 |
-| `prices` | `null` | `{ input, output, cacheRead, cacheWrite }`（每百万 token 单价，`cacheRead`/`cacheWrite` 缺省回退到 `input`），优先级高于宿主上报的单步费用 |
+| `prices` | `null`（预设里已配 DeepSeek 高峰价） | `{ input, output, cacheRead, cacheWrite, currency }`（每百万 token 单价，`cacheRead`/`cacheWrite` 缺省回退到 `input`，`currency` 缺省 `$`），优先级高于宿主上报的单步费用 |
 
 ## 边界
 
@@ -125,7 +127,7 @@ DSH 的请求在发出前就被冻结了，所以文件不可能直接替换请�
 - DSH 的 surface 替换是就地进行的，不支持直接移动既有条目顺序；重排既有条目会被显式拒绝并提示用 `"replaces": [startSeq, endSeq]` 按目标顺序重写。
 - Shell 最大超时 `maxTimeoutMs`（默认 10 分钟）由宿主级 `@deepseek-ai/dsh-bash-local` 控制而非 `dsh-tool-bash`；如需对齐论文 24 小时上限，可在 DSH profile 中将 `dsh-bash-local` 的 `maxTimeoutMs` 调至 `86400000`。
 - 改插件本身需要重启 DSH——宿主会复用它已经 import 的模块代。
-- DSH `0.2.x` 不自带全局美元价目表；若 provider 不在 `usage` 中返回单步费用，可在 `freehand-context` 行配置 `config.prices` 开启美元展示。
+- DSH `0.2.x` 不自带全局价目表。预设把 `config.prices` 配成 DeepSeek `deepseek-flash` 的官方**高峰**时段价（每百万 token：未命中输入 ¥2、命中 ¥0.04、输出 ¥8；空闲时段正好减半）。换别的 route 时在该行覆盖成对应价目，或整行删掉，回落到宿主上报的美元 `usage.costUsd`。
 
 ## 测试
 

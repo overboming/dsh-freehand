@@ -7,7 +7,9 @@
  *   4. Honest `tools` status when `ensureOneTool()` fails all candidates;
  *   5. Multimodal image viewing via `"images": [...]` + Host `attachments` service;
  *   6. Honest refusal on reordered existing `seq` items;
- *   7. `suppressRepeatReminder` filtering on `tools/post-execute`.
+ *   7. `suppressRepeatReminder` filtering on `tools/post-execute`;
+ *   8. The context path repeated on every meter line (upstream keeps it in the system prompt), and
+ *      `prices.currency` labeling a non-USD price table.
  *
  *   node test/parity.mjs
  */
@@ -152,7 +154,7 @@ await test('host usage cost is displayed by default, and config.prices takes pre
 })
 
 // ---------------------------------------------------------------------------------------------
-await test('sessionScoped isolates concurrent sessions and reports each path on step 1', async () => {
+await test('sessionScoped isolates concurrent sessions and reports each path on every step', async () => {
   const dir = workdir()
   const sessionA = twoUserSession('alpha/1')
   const sessionB = twoUserSession('beta:2')
@@ -178,6 +180,16 @@ await test('sessionScoped isolates concurrent sessions and reports each path on 
   assert.ok(meterA.includes('context file: .freehand/alpha_1/context.json'), `meter A path: ${meterA}`)
   assert.ok(meterB.includes('context file: .freehand/beta_2/context.json'), `meter B path: ${meterB}`)
 
+  // The path is not a step-1 hint. A DSH turn is one user input and can run a hundred model calls,
+  // while upstream names its transcript path in the system prompt, which every call sees; repeating
+  // the path on every meter line is what that amounts to in this host.
+  await ctxA.step({ agent: { session: sessionA, ctx: ctxA }, turn: 1, step: 2, messages: [], signal: { aborted: false } })
+  const meterA2 = sessionA.last().content[0].text
+  assert.ok(
+    meterA2.includes('turn 1, step 2') && meterA2.includes('context file: .freehand/alpha_1/context.json'),
+    `the context path repeats on a later step: ${meterA2}`,
+  )
+
   // sessionScoped: false keeps the legacy single-file path.
   const sessionC = twoUserSession('gamma')
   const ctxC = makeContext({ session: sessionC, workdir: dir })
@@ -185,6 +197,41 @@ await test('sessionScoped isolates concurrent sessions and reports each path on 
   ctxC.running()
   await ctxC.step({ agent: { session: sessionC, ctx: ctxC }, turn: 1, step: 1, messages: [], signal: { aborted: false } })
   assert.ok(readFileSync(join(dir, '.freehand/context.json'), 'utf8').includes('First user message.'))
+})
+
+// ---------------------------------------------------------------------------------------------
+await test('prices.currency labels a non-USD price table', async () => {
+  const dir = workdir()
+  const session = twoUserSession('cny')
+  const ctx = makeContext({ session, workdir: dir })
+  // DeepSeek's published peak prices, per million tokens (CNY): input 2, cache hit 0.04, output 8.
+  apply(ctx, {
+    file: '.freehand/context.json',
+    gitExclude: false,
+    prices: { currency: '¥', input: 2, cacheRead: 0.04, cacheWrite: 0.04, output: 8 },
+  })
+  ctx.running()
+  session.append('assistant/message', {
+    message: { id: 'a1', role: 'assistant', content: [{ type: 'text', text: 'Reply.' }], source: { kind: 'model' } },
+    usage: { inputTokens: 100_000, outputTokens: 50_000, cacheReadTokens: 1_000_000, costUsd: 99.99 },
+  }, { surfaceOp: 'append' })
+  await ctx.step({ agent: { session, ctx }, turn: 1, step: 1, messages: [], signal: { aborted: false } })
+  const meter = session.last().content[0].text
+  // 0.1M*2 + 1M*0.04 + 0.05M*8 = 0.20 + 0.04 + 0.40 = ¥0.64, and the host's USD figure stays hidden.
+  assert.ok(meter.includes('¥0.64') && !meter.includes('$'), `cost labeled in the configured currency: ${meter}`)
+
+  // Without a currency, a price table still reads as dollars (unchanged behaviour).
+  const plain = twoUserSession('cny-default')
+  const ctxPlain = makeContext({ session: plain, workdir: dir })
+  apply(ctxPlain, { file: '.freehand/context.json', gitExclude: false, prices: { input: 2, cacheRead: 0.04, output: 8 } })
+  ctxPlain.running()
+  plain.append('assistant/message', {
+    message: { id: 'a1', role: 'assistant', content: [{ type: 'text', text: 'Reply.' }], source: { kind: 'model' } },
+    usage: { inputTokens: 100_000, outputTokens: 50_000, cacheReadTokens: 1_000_000 },
+  }, { surfaceOp: 'append' })
+  await ctxPlain.step({ agent: { session: plain, ctx: ctxPlain }, turn: 1, step: 1, messages: [], signal: { aborted: false } })
+  const meterPlain = plain.last().content[0].text
+  assert.ok(meterPlain.includes('$0.64'), `a table without a currency still renders $: ${meterPlain}`)
 })
 
 // ---------------------------------------------------------------------------------------------

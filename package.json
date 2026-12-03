@@ -1,7 +1,7 @@
 {
   "name": "dsh-freehand",
-  "version": "0.1.1",
-  "description": "DeepSeek Harness agent preset with one shell, a context file the model edits itself, and one context-meter line per turn.",
+  "version": "0.1.2",
+  "description": "DeepSeek Harness agent preset with one shell, a context file the model edits itself, and one context-meter line per model call.",
   "license": "MIT",
   "author": "Zhang Chen",
   "type": "module",

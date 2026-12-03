@@ -28,8 +28,18 @@ agent.
 
 **A meter, and its own memory.** The meter is one `user/message` appended per step (the same channel
 `dsh-time-context` uses), carrying the surface's priced token total, its share of the route window,
-growth since the last edit, cumulative input/cached/output, elapsed time, edit count and the effect
-of the last edit. The memory is the context file described below.
+growth since the last edit, cumulative input/cached/output, elapsed time, edit count, the effect of
+the last edit, the cost column, and the context file path. The memory is the context file described
+below.
+
+The word *turn* needed care. Upstream Freehand increments `turn` immediately before `call_model()` and
+appends its footer after that turn's tool runs (`src/freehand/runtime/agent.py`), so its turn is one
+model call plus its bash executions — a DSH **step**, while DSH reserves *turn* for one user input.
+The port already behaved that way; what it must not do is inherit upstream's vocabulary, since the
+prompt is read by a model whose own turn/step ids are both printed on the line. Hence "after every
+model call" here, and the file path repeated on every line: upstream puts `transcript.json` in the
+system prompt, which every call sees, and an affordance named once per DSH turn goes stale inside a
+long one.
 
 ## Why the file cannot be the request
 
@@ -80,10 +90,11 @@ checks locally instead, because a rejected request costs a whole turn and teache
 
 | Freehand | This port | Why |
 | --- | --- | --- |
+| "turn" = one model call | "after every model call"; a DSH turn is one user input | otherwise the prompt promises one line per user input while the runtime emits one per step |
 | the file is the request | the file mirrors the surface; edits become durable replacements | DSH requests are frozen |
 | delete or reorder anything, let the API complain | assistant replies can only be covered by a span; tool results are shortened, not dropped; in-place reordering is refused in favour of `"replaces"` | keeps replay and pairing intact, and fails cheaper |
-| dollar figure per turn | tokens by default; host `usage.costUsd` or `config.prices` adds dollars | DSH `0.2.x` keeps no universal price table |
-| a container per run | session-scoped `.freehand/<sessionId>/context.json` (reported on step 1) | isolates concurrent sessions in the same workspace |
+| dollar figure per turn | cost per model call, labelled by `prices.currency`; the preset configures DeepSeek's published peak CNY prices, and host `usage.costUsd` is the USD fallback | DSH `0.2.x` keeps no universal price table, and provider tables are not in one currency |
+| a container per run | session-scoped `.freehand/<sessionId>/context.json`, path repeated on every meter line | isolates concurrent sessions in the same workspace, and keeps the path as permanently in view as upstream's in-prompt `transcript.json` |
 | images pasted into the transcript | `"images": ["path/to/image.png"]` admitted via Host `attachments` service; raw base64 in `text` is refused | DSH image blocks reference durable attachments, not raw base64 text |
 | no runtime reminders | `suppressRepeatReminder: true` filters Host `repeat-tool-reminder` on `tools/post-execute` | keeps A1 non-intervention without mutating the user's global profile |
 | no workspace instructions | no injected instructions either (`complete: true`) | the model can `cat AGENTS.md` if it decides to — that is the point |

@@ -2,16 +2,20 @@
 # (arXiv:2612.02442, https://github.com/microsoft/FreeHand).
 #
 # Kept: one descriptive prompt, one bash tool whose timeout the model sets, a context file the model
-# edits, and a per-turn meter line. Omitted on purpose: file/edit/search tools, todo, plan mode,
-# goals, subagents, skills, web tools, and every compaction or auto-prune row. The model works
-# through the shell and manages its own context; nothing else is decided for it.
+# edits, and a meter line after every model call. Omitted on purpose: file/edit/search tools, todo,
+# plan mode, goals, subagents, skills, web tools, and every compaction or auto-prune row. The model
+# works through the shell and manages its own context; nothing else is decided for it.
+#
+# Vocabulary note: upstream Freehand calls one model call plus its tool runs a "turn" and prints its
+# footer after each; DSH calls that unit a "step" and reserves "turn" for one user input. The prompt
+# therefore says "every model call" instead of borrowing upstream's word.
 - insert:
     - id: preset-freehand
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: freehand
         name: Freehand
-        description: 一次 bash、一份模型自己编辑的上下文文件、每轮一行上下文用量。其余一切由模型决定。
+        description: 一次 bash、一份模型自己编辑的上下文文件、每次模型调用一行上下文用量。其余一切由模型决定。
         order: 3.5
         plugins:
           - id: persona
@@ -25,9 +29,9 @@
 
                 Tool: bash. Every command sets its own timeout with timeoutMs.
 
-                Your context is a file under .freehand/ in your working directory (its exact path is given as "context file:" in the first meter line). The framework rewrites it after every turn with the messages you will be sent. Read it, and edit it with any tool you like: change an item's text to replace it, drop items you no longer need, or add an item with "replaces": [startSeq, endSeq] to swap a span for your own summary. Good context management should reduce overhead and remove irrelevant information from the context so you can stay more focused and do better work. To view a local image, add a user item with "images": ["path/to/image.png"] to the context file; you will see it on the next turn. If the file changes, your version is what gets sent next. The file's "how_to_edit" field states the exact rules the framework enforces.
+                Your context is an editable JSON file at .freehand/<session id>/context.json under your working directory; every status line ends with its exact path. The framework rewrites it before every model call with the messages you will be sent. Read it and edit it with any tool: change an item's text to replace it, drop items you no longer need, or add an item with "replaces": [startSeq, endSeq] to fold a span of items into one summary of your own — which is also how you reorder. Good context management should reduce overhead and remove irrelevant information from the context so you can stay more focused and do better work. To view a local image, add a user item with "images": ["path/to/image.png"]; you will see it on your next call, and can drop it afterwards. If the file changes, your version is what gets sent next. The file's "how_to_edit" field states the exact rules the framework enforces.
 
-                After every turn the framework appends one line with the turn number, the current context size, the tokens and elapsed time so far, and how many edits you have made. When the task is done, reply without calling a tool: that reply ends the task, so say what was produced and where.
+                After every model call the framework appends one status line: turn and step, context size and its share of your window, growth since your last edit, tokens, cost, elapsed time, edit count, and this file's path. When the task is done, reply without calling a tool: that reply ends the task, so say what was produced and where.
           - id: tool-bash
             name: '@deepseek-ai/dsh-tool-bash'
             disabled: !!js process.platform === 'win32'
@@ -47,3 +51,13 @@
             name: 'dsh-freehand'
             config:
               file: .freehand/context.json
+              # DeepSeek 官方高峰时段价（元 / 百万 tokens，deepseek-flash = DeepSeek-V4.1-Flash，1M 上下文）：
+              # 输入未命中 2、输入命中 0.04、输出 8；空闲时段一律减半（1 / 0.02 / 4，北京时间工作日
+              # 9:00-12:00 与 14:00-18:00 之外）。DeepSeek 不单独计缓存写入费，写入按命中价。
+              # 换成别的 route 时按那家的表覆盖这一行，或整行删掉（删掉即回落到宿主上报的 USD 成本）。
+              prices:
+                currency: '¥'
+                input: 2
+                cacheRead: 0.04
+                cacheWrite: 0.04
+                output: 8

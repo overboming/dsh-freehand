@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Freehand agent preset",
-    "description": "Adds the Freehand agent preset: one bash tool, a context file the model edits itself, and one context-meter line per turn.",
+    "description": "Adds the Freehand agent preset: one bash tool, a context file the model edits itself, and one context-meter line per model call.",
     "detail": "docs/DETAIL.md"
   }
 }

@@ -4,7 +4,8 @@ Adds the **Freehand** agent preset to the Agent preset roster. It is a port of M
 Freehand harness ([arXiv:2612.02442](https://arxiv.org/abs/2612.02442),
 [code](https://github.com/microsoft/FreeHand)): a ~200-word runtime description, one shell tool
 whose timeout the model sets per command, a context file the model edits itself, and one meter line
-per turn.
+per model call. This port's prompt is ~300 words: the extra length is the file path, the edit
+operations and the cache-rebuild trade-off, none of it workflow rules.
 
 ## What the preset gives the model
 
@@ -13,16 +14,19 @@ per turn.
 - **One system prompt:** the Freehand text, registered with `complete: true`, so no harness
   identity, tool guidance, workflow section, or injected reminder joins it.
 - **Its context as a file:** `<workspace>/.freehand/<sessionId>/context.json` (isolated per session
-  by default; reported as `context file:` on step 1) mirrors the messages that will be sent, each
+  by default; its exact path is repeated as `context file:` on every meter line, standing in for
+  upstream naming `transcript.json` in the system prompt) mirrors the messages that will be sent, each
   with the durable `seq` it came from. Changing an item's `text` replaces that message; adding
   `{"replaces": [startSeq, endSeq], "text": "…"}` swaps a span for one message; dropping items folds
   each run into a short note; adding `"images": ["path/to/image.png"]` on a `user` or `replaces`
   item validates and persists the image via the Host `attachments` service as a native DSH image
   block.
-- **One meter line per turn:** turn and step, context tokens and share of the route's window, how
+- **One meter line per model call:** upstream's "turn" is one model call plus its tool runs, which
+  is a DSH step; the line carries turn and step, context tokens and share of the route's window, how
   much it grew since the last edit, cumulative input (cached / cache-write) and output tokens,
-  elapsed time, the edits made so far, optional dollar cost (`config.prices` or host-reported
-  `usage.costUsd`), and the result of the last edit.
+  elapsed time, the edits made so far and their effect, cost (`config.prices`, which the preset sets
+  to DeepSeek's published peak CNY prices and labels with `prices.currency`, or host-reported
+  `usage.costUsd` in USD), and the context file path.
 - **Non-intervention:** Host-level `repeat-tool-reminder` injections are filtered out on Freehand
   agents via `tools/post-execute` (`suppressRepeatReminder: true` by default).
 
@@ -64,6 +68,6 @@ or read-only, the step carries on and the file reports why it was skipped.
 - Shell `maxTimeoutMs` (default 10 min) is owned by the Host's `@deepseek-ai/dsh-bash-local`
   service, not `dsh-tool-bash`; raise `maxTimeoutMs` to `86400000` in your DSH profile if you need
   24h commands.
-- DSH `0.2.x` keeps no universal USD price table; no dollar figure appears in the meter unless the
+- DSH `0.2.x` keeps no universal price table; no cost figure appears in the meter unless the
   provider reports per-step cost on `usage` or the row's `config.prices` sets per-million prices
   (`{ input, output, cacheRead, cacheWrite }`).
