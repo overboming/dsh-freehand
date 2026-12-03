@@ -36,6 +36,7 @@
     "locale/*.json",
     "docs/DETAIL.md",
     "docs/how-it-works.md",
+    "docs/social-preview.png",
     "icon.svg",
     "README.md",
     "README.zh-CN.md",

@@ -59,6 +59,10 @@ jobs:
       - name: Publish
         run: |
           version="$(node -p "require('./package.json').version")"
+          if npm view "dsh-freehand@$version" version >/dev/null 2>&1; then
+            echo "dsh-freehand@$version is already on npm; nothing to publish"
+            exit 0
+          fi
           case "$version" in
             *-*) tag="${version#*-}"; tag="${tag%%.*}" ;;
             *) tag=latest ;;
