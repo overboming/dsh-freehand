@@ -45,6 +45,16 @@ The workflow then:
 4. opens a GitHub release titled `dsh-freehand vX.Y.Z` with generated notes, marked prerelease when
    the version has a suffix.
 
+## Staged publishing (npm's default for new packages since 2026)
+
+When npm stages a publish instead of publishing it directly, the registry creates a public
+placeholder version `0.0.0-stage` and holds the real tarball in the staging queue; `latest` only
+moves once a maintainer approves the staged version. Approve it on
+<https://www.npmjs.com/settings/overboming/staged-packages> (or with `npm stage approve <stage-id>`,
+which needs npm CLI 11.15+ and a 2FA prompt). `0.0.0-stage` stays in the version list afterwards and
+is harmless: `npm install dsh-freehand` resolves `latest`. Note that `npm stage publish` never asks
+for 2FA, which is what makes it usable from CI.
+
 ## Bootstrapping the first version (choose one)
 
 **Option A — publish from CI, no local 2FA.** Create a Classic token of type *Automation* on
