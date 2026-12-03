@@ -57,10 +57,21 @@ jobs:
           node -e "const p=require('./package.json'); for (const k of ['name','version','license','dsh','exports','files']) if (!(k in p)) throw new Error('missing '+k)"
 
       - name: Publish
+        env:
+          # Set the repository secret NPM_TOKEN (a Classic "Automation" token, or a granular
+          # token with Bypass 2FA) to bootstrap the first version. Once the package exists,
+          # configure a trusted publisher for release.yml and delete the secret; npm's CLI
+          # prefers OIDC when the run has `id-token: write`.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           version="$(node -p "require('./package.json').version")"
           if npm view "dsh-freehand@$version" version >/dev/null 2>&1; then
             echo "dsh-freehand@$version is already on npm; nothing to publish"
+            exit 0
+          fi
+          # No bootstrap token and no OIDC token to exchange: publish later, keep the release.
+          if [ -z "${NODE_AUTH_TOKEN:-}" ] && [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+            echo "::notice::No NPM_TOKEN secret and no trusted publisher; skipping the npm publish (the GitHub release still opens)"
             exit 0
           fi
           case "$version" in

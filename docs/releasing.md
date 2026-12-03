@@ -45,6 +45,21 @@ The workflow then:
 4. opens a GitHub release titled `dsh-freehand vX.Y.Z` with generated notes, marked prerelease when
    the version has a suffix.
 
+## Bootstrapping the first version (choose one)
+
+**Option A — publish from CI, no local 2FA.** Create a Classic token of type *Automation* on
+<https://www.npmjs.com/settings/overboming/tokens> (automation tokens are exempt from 2FA), then add
+it as the repository secret `NPM_TOKEN`
+(<https://github.com/overboming/dsh-freehand/settings/secrets/actions>). Pushing the first `v*` tag
+then publishes from Actions; delete the secret afterwards and switch to a trusted publisher.
+
+**Option B — publish once by hand.** `npm publish --registry=https://registry.npmjs.org --access public`
+on a machine logged into npmjs.com, answering the OTP prompt. Afterwards configure the trusted
+publisher above.
+
+Without either, the tag still opens a GitHub release: the publish step reports that it has no
+credential and skips.
+
 ## Before the first tag
 
 `gh repo create dsh-freehand --public --source=. --remote=origin --push` creates the repository; the
