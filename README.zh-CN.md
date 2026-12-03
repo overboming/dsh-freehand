@@ -51,11 +51,11 @@ dsh plugin --profile web add github:overboming/dsh-freehand
 
 ## 上下文文件
 
-`<工作区>/.freehand/context.json` 会镜像「即将发出去的消息」，按顺序排列，每条带着它来自的持久 id：
+`<工作区>/.freehand/<sessionId>/context.json`（默认按会话隔离，首轮 meter 的 `context file:` 会给出精确路径）会镜像「即将发出去的消息」，按顺序排列，每条带着它来自的持久 id：
 
 ```json
 {
-  "how_to_edit": ["…插件生成的 8 条规则…"],
+  "how_to_edit": ["…插件生成的 9 条规则…"],
   "tools": "bash only; every other tool this Host mounts is denied",
   "workspace": "added .freehand/ to .git/info/exclude",
   "status": "context edit applied: 1 change, 74,637 -> 9,681 context tokens.",
@@ -68,13 +68,14 @@ dsh plugin --profile web add github:overboming/dsh-freehand
 }
 ```
 
-模型用自己顺手的工具（`jq`、`python3`、`sed`）改它，支持三种操作：
+模型用自己顺手的工具（`jq`、`python3`、`sed`）改它，支持四种操作：
 
 | 模型写的 | 框架做的 |
 | --- | --- |
 | 改某条的 `text` | 就地把这条消息替换掉 |
 | 加一条 `{"replaces": [startSeq, endSeq], "text": "…"}` | 把这段连续节点换成它自己的一段话 |
 | 直接删条目 | 连续被删的一段折叠成一条短注；被删的 tool 结果变成 `[pruned]`，因为 tool call 和它的结果必须成对 |
+| 在 `user` 或 `replaces` 条目上附带 `"images": ["path/to/image.png"]` | 校验本地图片（PNG/JPEG/WebP/GIF），通过宿主 `attachments` 服务持久化，并注入原生 DSH `{ type: 'image', attachment }` 块供下一轮查看 |
 
 ## 编辑是怎么生效的
 
@@ -106,21 +107,25 @@ DSH 的请求在发出前就被冻结了，所以文件不可能直接替换请�
 
 | 键 | 默认 | 含义 |
 | --- | --- | --- |
-| `file` | `.freehand/context.json` | 上下文文件路径（相对会话工作目录） |
+| `file` | `.freehand/context.json` | 上下文文件路径/模板（相对会话工作目录，支持 `{sessionId}` 占位符） |
+| `sessionScoped` | `true` | 按会话隔离为 `.freehand/<sessionId>/context.json`，避免并发会话互相覆盖 |
 | `meter` | `true` | 是否每轮追加那行表 |
 | `maxItemChars` | `0` | 只在文件里截断超长条目（0 = 不截断） |
 | `maxBase64TextChars` | `2048` | 看起来像 base64 粘贴体的文本直接拒绝（0 = 关闭） |
+| `maxImageBytes` | `10485760` | `"images": [...]` 单张图片体积上限字节数（0 = 关闭） |
 | `singleTool` | `true` | 把继承来的工具全部裁掉，只留预设自己的 shell |
 | `keepTools` | 按平台 | 保留的 shell 名，按顺序尝试（`['bash','pwsh']`，Windows 上是 `['pwsh','bash']`） |
 | `gitExclude` | `true` | 把 `.freehand/` 写进 `.git/info/exclude` |
-| `prices` | `null` | `{ input, output, cacheRead }`（每百万 token 单价），填了表里才有美元数字 |
+| `suppressRepeatReminder` | `true` | 在 Freehand 预设代理上过滤宿主级 `repeat-tool-reminder` 注入 |
+| `prices` | `null` | `{ input, output, cacheRead, cacheWrite }`（每百万 token 单价，`cacheRead`/`cacheWrite` 缺省回退到 `input`），优先级高于宿主上报的单步费用 |
 
 ## 边界
 
-- DSH 里的图片字节是 attachment 服务持有的持久附件，所以这份文件只承载文本；`data:image/…;base64,…` 会被拒绝，而不是变成几万个字面字符。要看图请走界面附件。
-- 一个工作区一份上下文文件：同一工作区开两个会话会共用这个路径，最后写入的那方拥有它。
+- 禁止直接往 `text` 粘贴 `data:image/…;base64,…`；看图请通过 `"images": ["path/to/image.png"]` 传入本地文件路径（需宿主挂载 `attachments` 服务）。
+- DSH 的 surface 替换是就地进行的，不支持直接移动既有条目顺序；重排既有条目会被显式拒绝并提示用 `"replaces": [startSeq, endSeq]` 按目标顺序重写。
+- Shell 最大超时 `maxTimeoutMs`（默认 10 分钟）由宿主级 `@deepseek-ai/dsh-bash-local` 控制而非 `dsh-tool-bash`；如需对齐论文 24 小时上限，可在 DSH profile 中将 `dsh-bash-local` 的 `maxTimeoutMs` 调至 `86400000`。
 - 改插件本身需要重启 DSH——宿主会复用它已经 import 的模块代。
-- Host 级的 `repeat-tool-reminder`（同一工具连调多次后的提醒）仍会注入；那是 profile 层的行，预设管不到。
+- DSH `0.2.x` 不自带全局美元价目表；若 provider 不在 `usage` 中返回单步费用，可在 `freehand-context` 行配置 `config.prices` 开启美元展示。
 
 ## 测试
 
@@ -128,7 +133,7 @@ DSH 的请求在发出前就被冻结了，所以文件不可能直接替换请�
 npm test
 ```
 
-两个离线套件，都用「表面语义与 `@deepseek-ai/dsh-session` 一致」的假 session 驱动插件（append、按位置替换、引用来源）：`test/offline.mjs` 走完整的编辑流程，`test/features.mjs` 覆盖区间索引与配对、工具裁剪、git 排除（普通仓库与 worktree）、纯文本守卫，以及表里的增量。不调模型、不联网、不起 DSH 进程。
+三个离线套件，都用「表面语义与 `@deepseek-ai/dsh-session` 一致」的假 session 驱动插件（append、按位置替换、引用来源）：`test/offline.mjs` 走完整的编辑流程，`test/features.mjs` 覆盖区间索引与配对、工具裁剪、git 排除（普通仓库与 worktree）、纯文本守卫以及表里的增量，`test/parity.mjs` 覆盖 `cacheRead`/`cacheWrite` 分账、宿主费用与 `config.prices` 优先级、会话文件隔离、多模态 `"images"` 接入、重排显式拒绝以及 `repeat-tool-reminder` 拦截。不调模型、不联网、不起 DSH 进程。
 
 ## 致谢
 

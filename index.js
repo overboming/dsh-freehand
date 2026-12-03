@@ -32,7 +32,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'freehand-context'
@@ -41,24 +41,30 @@ export const name = 'freehand-context'
 export const inject = ['tools']
 
 const DEFAULTS = {
-  /** Context file, relative to the session working directory. */
+  /** Context file, relative to the session working directory. Supports `{sessionId}` placeholder. */
   file: '.freehand/context.json',
+  /** Isolate each session under `.freehand/<sessionId>/context.json` to prevent concurrent overwrites. */
+  sessionScoped: true,
   /** Append the per-turn meter line. */
   meter: true,
   /** Longest text one item keeps in the file; 0 keeps everything. */
   maxItemChars: 0,
   /**
    * Text longer than this many base64 characters is refused as a pasted binary payload. This file
-   * carries text, and a durable image block belongs to the attachment service, so a base64 image
-   * pasted here would enter the context as tens of thousands of literal characters. 0 disables it.
+   * carries text, and images should be referenced by local file path via `"images": [...]` so the
+   * plugin can admit them through the attachment service. 0 disables it.
    */
   maxBase64TextChars: 2048,
+  /** Maximum bytes per image file referenced via `"images": [...]`; 0 disables the cap. */
+  maxImageBytes: 10 * 1024 * 1024,
   /** Keep only this preset's own shell: every tool inherited from the Host is denied for its agents. */
   singleTool: true,
   /** Shell names to keep, tried in order; null picks the platform default. */
   keepTools: null,
   /** Record `.freehand/` in the repository's `.git/info/exclude` so it never shows up in git status. */
   gitExclude: true,
+  /** Suppress Host-level `repeat-tool-reminder` injections on Freehand agents. */
+  suppressRepeatReminder: true,
 }
 
 const HOW_TO_EDIT = [
@@ -67,8 +73,9 @@ const HOW_TO_EDIT = [
   'To swap a whole span of consecutive items for one message of your own, add an item with "replaces": [startSeq, endSeq] and the "text" that should stand in its place. Both ids must be items listed below, and "startSeq" must come first. Dropping items without a "replaces" entry also works: the framework folds each run of dropped items into one short note.',
   'Everything you fold into one "replaces" span must stay together: if the span contains an assistant item with "toolCalls", it must also contain the tool results answering those calls, and the other way round. Otherwise the request would carry a tool call without its result and be rejected.',
   'A tool result can be shortened in place but never removed (a dropped one becomes a short placeholder, because its call is still in your context); an assistant reply cannot be rewritten in place, only covered by a "replaces" span; an item you add must have role "user".',
+  'Existing items cannot be moved past one another in place. To reorganize a section, use "replaces": [startSeq, endSeq] to rewrite that span in the order you want.',
   'Ids come from the surface: after an edit lands, the replacement keeps living as a new item with a new "seq", and the next version of this file lists it. Items added after you last read this file are kept as they are, so re-read the file when you are unsure instead of guessing an id.',
-  'Images: this file carries text only. Image bytes are durable attachments owned by the harness, so a "data:image/png;base64,..." string written here would reach the model as tens of thousands of literal characters, and the framework refuses such an edit. To look at an image, use shell tools (file, sips -g, identify, python3 PIL) or attach it from the interface.',
+  'Images: to view a local image (PNG, JPEG, WebP, GIF), attach its file path in "images": ["path/to/image.png"] on a new "user" item, an edited "user" item, or a "replaces" item; you will see it on the next turn, and can drop that item afterwards to free tokens. Do not paste "data:image/...;base64,..." into "text" — raw base64 payloads in "text" are refused.',
   'Your edit applies before the next model call. An invalid edit is refused as a whole and named in the meter line after "status"; nothing is overwritten, so fix the file and it applies on the next turn.',
 ]
 
@@ -92,6 +99,121 @@ function textOf(content) {
 /** How many image or file blocks one message carries. */
 function richBlocks(content) {
   return content.filter(block => block.type === 'image' || block.type === 'file').length
+}
+
+/** How many image blocks one message carries. */
+function imageBlocks(content) {
+  return content.filter(block => block.type === 'image').length
+}
+
+/** Detect supported image media types from magic bytes. */
+function detectImageMediaType(bytes) {
+  if (bytes.length >= 8
+    && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+    && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) {
+    return 'image/png'
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg'
+  }
+  if (bytes.length >= 6
+    && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38
+    && (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61) {
+    return 'image/gif'
+  }
+  if (bytes.length >= 12
+    && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+    && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) {
+    return 'image/webp'
+  }
+  return undefined
+}
+
+/**
+ * Validate and load local image paths referenced by an edit entry.
+ * @param rawImages - value of `entry.images`.
+ * @param label - human label for error messages.
+ * @param workspace - session working directory for resolving relative paths.
+ * @param maxImageBytes - per-image byte limit; 0 disables the limit.
+ * @returns `{ files }` or `{ reject }`.
+ */
+function loadImageRefs(rawImages, label, workspace, maxImageBytes) {
+  if (rawImages === undefined) return { files: [] }
+  if (!Array.isArray(rawImages)) return { reject: `${label}: "images" must be an array of file paths` }
+  if (rawImages.length === 0) return { files: [] }
+  const files = []
+  for (const rawPath of rawImages) {
+    if (typeof rawPath !== 'string' || rawPath.trim().length === 0) {
+      return { reject: `${label}: every entry in "images" must be a non-empty file path string` }
+    }
+    const trimmed = rawPath.trim()
+    const fullPath = isAbsolute(trimmed) ? trimmed : resolve(workspace, trimmed)
+    let stats
+    try {
+      stats = statSync(fullPath)
+    } catch {
+      return { reject: `${label}: image file not found: "${trimmed}"` }
+    }
+    if (!stats.isFile()) {
+      return { reject: `${label}: image path is not a regular file: "${trimmed}"` }
+    }
+    if (stats.size === 0) {
+      return { reject: `${label}: image file is empty: "${trimmed}"` }
+    }
+    if (maxImageBytes > 0 && stats.size > maxImageBytes) {
+      return { reject: `${label}: image "${trimmed}" is ${grouped(stats.size)} bytes, exceeding the ${grouped(maxImageBytes)}-byte limit` }
+    }
+    let data
+    try {
+      data = new Uint8Array(readFileSync(fullPath))
+    } catch (error) {
+      return { reject: `${label}: could not read image "${trimmed}" (${error.message})` }
+    }
+    const mediaType = detectImageMediaType(data)
+    if (mediaType === undefined) {
+      const ext = extname(trimmed) || '(no extension)'
+      return { reject: `${label}: "${trimmed}" (${ext}) is not a supported image (expected PNG, JPEG, WebP, or GIF)` }
+    }
+    files.push({ path: fullPath, name: basename(fullPath), mediaType, data })
+  }
+  return { files }
+}
+
+/** Build a user message content array from optional text and admitted image attachment refs. */
+function buildMessageContent(text, imageRefs = []) {
+  const blocks = []
+  if (text.length > 0) blocks.push({ type: 'text', text })
+  for (const attachment of imageRefs) blocks.push({ type: 'image', attachment })
+  if (blocks.length === 0) blocks.push({ type: 'text', text: '' })
+  return blocks
+}
+
+/** Sanitize a session id into a safe single path segment. */
+function sanitizeSessionId(id) {
+  return String(id).replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^\.+/, '').slice(0, 64)
+}
+
+/** Resolve the session's context file path, isolating by session id when enabled. */
+function resolveContextPath(cwd, fileTemplate, sessionId, sessionScoped) {
+  const safeId = sessionId !== undefined && sessionId !== null && String(sessionId).trim().length > 0
+    ? sanitizeSessionId(sessionId)
+    : ''
+  let target = fileTemplate
+  if (target.includes('{sessionId}')) {
+    target = target.replaceAll('{sessionId}', safeId || 'default')
+  } else if (sessionScoped !== false && safeId.length > 0) {
+    const dir = dirname(target)
+    const base = basename(target)
+    target = dir === '.' ? join(safeId, base) : join(dir, safeId, base)
+  }
+  return isAbsolute(target) ? target : join(cwd, target)
+}
+
+/** Short path shown in the meter line (relative to workspace when inside it). */
+function displayContextPath(state) {
+  const rel = relative(state.workspace, state.path)
+  if (rel.length > 0 && !rel.startsWith('..') && !isAbsolute(rel)) return rel
+  return state.path
 }
 
 /**
@@ -132,6 +254,8 @@ function buildItems(session, maxItemChars) {
       if (calls.length > 0) item.toolCalls = calls
     }
     if (richBlocks(content) > 0) item.hasImages = true
+    const images = imageBlocks(content)
+    if (images > 0) item.imageCount = images
     items.push(item)
   }
   return items
@@ -165,11 +289,11 @@ function binaryTextProblem(text, limit) {
   if (limit <= 0) return undefined
   const trimmed = text.trim()
   if (INLINE_IMAGE.test(trimmed)) {
-    return 'it carries an inline "data:image/...;base64," payload, and this file is text only'
+    return 'it carries an inline "data:image/...;base64," payload, and this file is text only; pass local file paths via "images": ["path/to/image.png"] instead'
   }
   const compact = trimmed.replace(/\s+/g, '')
   if (compact.length >= limit && /^[A-Za-z0-9+/=]+$/.test(compact)) {
-    return `it is ${grouped(compact.length)} characters of base64-looking text, and this file is text only`
+    return `it is ${grouped(compact.length)} characters of base64-looking text, and this file is text only; pass local file paths via "images": ["path/to/image.png"] instead`
   }
   return undefined
 }
@@ -245,7 +369,7 @@ function pairingProblem(view, plan) {
  * @param options - resolved plugin options.
  * @returns `{ edits, ranges, adds, notes }`, or `{ reject }` when the edit cannot be applied.
  */
-function planEdits(view, document, knownSeqs, options) {
+function planEdits(view, document, knownSeqs, options, workspace = process.cwd()) {
   if (document === null || typeof document !== 'object' || Array.isArray(document)) {
     return { reject: 'the file must be a JSON object with an "items" array' }
   }
@@ -253,6 +377,7 @@ function planEdits(view, document, knownSeqs, options) {
 
   const position = new Map(view.map((item, index) => [item.seq, index]))
   const kept = new Set()
+  const keptOrder = []
   const claimed = new Set()
   const edits = []
   const ranges = []
@@ -294,7 +419,17 @@ function planEdits(view, document, knownSeqs, options) {
       if (problem !== undefined) return { reject: `"replaces" [${startSeq}, ${endSeq}]: ${problem}` }
       const binary = binaryTextProblem(text, options.maxBase64TextChars)
       if (binary !== undefined) return { reject: `"replaces" [${startSeq}, ${endSeq}]: ${binary}` }
-      ranges.push({ items, seqs: items.map(item => item.seq), startSeq, endSeq, text, order: startIndex })
+      const loaded = loadImageRefs(entry.images, `"replaces" [${startSeq}, ${endSeq}]`, workspace, options.maxImageBytes)
+      if (loaded.reject !== undefined) return { reject: loaded.reject }
+      ranges.push({
+        items,
+        seqs: items.map(item => item.seq),
+        startSeq,
+        endSeq,
+        text,
+        images: loaded.files,
+        pos: startIndex,
+      })
       continue
     }
     if (entry.seq !== undefined) {
@@ -304,14 +439,29 @@ function planEdits(view, document, knownSeqs, options) {
       const base = view[index]
       if (kept.has(base.seq) || claimed.has(base.seq)) return { reject: `item ${base.seq} appears twice` }
       kept.add(base.seq)
-      if (sameText(text, base.text ?? '')) continue
+      keptOrder.push({ seq: base.seq, index })
+      const loaded = loadImageRefs(entry.images, `item ${base.seq}`, workspace, options.maxImageBytes)
+      if (loaded.reject !== undefined) return { reject: loaded.reject }
+      const hasNewImages = loaded.files.length > 0
+      if (sameText(text, base.text ?? '') && !hasNewImages) continue
       if (base.role === 'assistant') {
+        if (hasNewImages) {
+          return { reject: `item ${base.seq} is an assistant reply and cannot attach "images"; add a new "user" item or use a "replaces" span` }
+        }
         notes.push(`item ${base.seq} is an assistant reply, so it cannot be rewritten in place, only covered by a "replaces" span`)
         continue
       }
+      if (base.role === 'tool' && hasNewImages) {
+        return { reject: `item ${base.seq} is a tool result and cannot attach "images"; add a new "user" item with "images" instead` }
+      }
       const binary = binaryTextProblem(text, options.maxBase64TextChars)
       if (binary !== undefined) return { reject: `item ${base.seq}: ${binary}` }
-      edits.push({ seq: base.seq, text: text.trim().length > 0 ? text : PRUNE_PLACEHOLDER, pos: index })
+      edits.push({
+        seq: base.seq,
+        text: text.trim().length > 0 ? text : (hasNewImages ? '' : PRUNE_PLACEHOLDER),
+        images: loaded.files,
+        pos: index,
+      })
       continue
     }
     if (entry.role !== undefined && entry.role !== 'user') {
@@ -319,7 +469,20 @@ function planEdits(view, document, knownSeqs, options) {
     }
     const binary = binaryTextProblem(text, options.maxBase64TextChars)
     if (binary !== undefined) return { reject: `the item you add: ${binary}` }
-    if (text.trim().length > 0) adds.push({ text, pos: view.length + adds.length })
+    const loaded = loadImageRefs(entry.images, 'the item you add', workspace, options.maxImageBytes)
+    if (loaded.reject !== undefined) return { reject: loaded.reject }
+    if (text.trim().length > 0 || loaded.files.length > 0) {
+      adds.push({ text, images: loaded.files, pos: view.length + adds.length })
+    }
+  }
+
+  // Detect out-of-order existing items instead of silently ignoring a reorder.
+  for (let i = 1; i < keptOrder.length; i += 1) {
+    if (keptOrder[i].index < keptOrder[i - 1].index) {
+      return {
+        reject: `item ${keptOrder[i].seq} was moved after item ${keptOrder[i - 1].seq}; DSH surface edits apply in place and cannot reorder existing items. Use "replaces": [startSeq, endSeq] to rewrite the span in your desired order`,
+      }
+    }
   }
 
   // Everything the model saw and did not keep or claim was dropped by it. A tool result must stay,
@@ -330,7 +493,7 @@ function planEdits(view, document, knownSeqs, options) {
   for (const item of dropped) {
     if (item.role === 'tool') {
       claimed.add(item.seq)
-      edits.push({ seq: item.seq, text: PRUNE_PLACEHOLDER, pos: position.get(item.seq) })
+      edits.push({ seq: item.seq, text: PRUNE_PLACEHOLDER, images: [], pos: position.get(item.seq) })
       notes.push(`item ${item.seq} is a tool result, so it was shortened to ${PRUNE_PLACEHOLDER} instead of removed`)
     } else if (item.role === 'assistant' && item.toolCalls !== undefined) {
       claimed.add(item.seq)
@@ -346,14 +509,39 @@ function planEdits(view, document, knownSeqs, options) {
       startSeq: run[0],
       endSeq: run[run.length - 1],
       text: '',
+      images: [],
       folded: run.length,
-      order: position.get(run[0]),
+      pos: position.get(run[0]),
     })
   }
   const plan = { edits, ranges, adds, notes }
   const problem = pairingProblem(view, plan)
   if (problem !== undefined) return { reject: problem }
   return plan
+}
+
+/**
+ * Admit all local images in a plan through the Host attachment service before committing any edit.
+ * Fails atomically if attachments are unavailable or storage rejects an image.
+ */
+async function admitPlanImages(plan, attachments) {
+  const targets = [...plan.edits, ...plan.ranges, ...plan.adds].filter(
+    op => Array.isArray(op.images) && op.images.length > 0,
+  )
+  if (targets.length === 0) return { ok: true }
+  if (attachments === null || attachments === undefined || typeof attachments.saveImages !== 'function') {
+    return { reject: 'images cannot be attached because the host attachment service is unavailable' }
+  }
+  for (const target of targets) {
+    try {
+      target.imageRefs = await attachments.saveImages(
+        target.images.map(({ data, mediaType, name }) => ({ data, mediaType, name })),
+      )
+    } catch (error) {
+      return { reject: `could not store image attachment (${error.message})` }
+    }
+  }
+  return { ok: true }
 }
 
 /**
@@ -366,7 +554,6 @@ function commitPlan(session, plan) {
   const operations = [
     ...plan.edits.map(edit => ({ kind: 'edit', ...edit })),
     ...plan.ranges.map(range => ({ kind: 'range', ...range })),
-    ...plan.adds.map(add => ({ kind: 'add', ...add })),
   ].sort((left, right) => left.pos - right.pos)
   let committed = 0
   for (const operation of operations) {
@@ -385,7 +572,7 @@ function commitPlan(session, plan) {
         session.append('user/message', {
           id: randomUUID(),
           role: 'user',
-          content: [{ type: 'text', text: operation.text }],
+          content: buildMessageContent(operation.text, operation.imageRefs),
           source: { kind: 'freehand-edit', form: 'notice', summary: 'rewritten by the model' },
         }, {
           surfaceOp: { op: 'replace', startSeq: operation.seq, endSeq: operation.seq },
@@ -397,13 +584,14 @@ function commitPlan(session, plan) {
     }
     if (operation.kind === 'range') {
       const count = operation.seqs.length
+      const hasImages = Array.isArray(operation.imageRefs) && operation.imageRefs.length > 0
       const text = operation.text.trim().length > 0
         ? operation.text
-        : `[context pruned: ${count} message${count === 1 ? '' : 's'}]`
+        : (hasImages ? '' : `[context pruned: ${count} message${count === 1 ? '' : 's'}]`)
       session.append('user/message', {
         id: randomUUID(),
         role: 'user',
-        content: [{ type: 'text', text }],
+        content: buildMessageContent(text, operation.imageRefs),
         source: {
           kind: 'freehand-prune',
           form: 'notice',
@@ -422,7 +610,7 @@ function commitPlan(session, plan) {
     session.append('user/message', {
       id: randomUUID(),
       role: 'user',
-      content: [{ type: 'text', text: add.text }],
+      content: buildMessageContent(add.text, add.imageRefs),
       source: { kind: 'freehand-edit', form: 'notice', summary: 'added by the model' },
     }, { surfaceOp: 'append' })
     committed += 1
@@ -441,7 +629,12 @@ function scanUsage(session, state) {
     if (usage === undefined || usage === null) continue
     state.usage.input += usage.inputTokens ?? 0
     state.usage.output += usage.outputTokens ?? 0
-    state.usage.cached += (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
+    state.usage.cacheRead += usage.cacheReadTokens ?? 0
+    state.usage.cacheWrite += usage.cacheWriteTokens ?? 0
+    const stepCost = usage.costUsd ?? usage.totalCostUsd ?? usage.cost
+    if (typeof stepCost === 'number' && Number.isFinite(stepCost) && stepCost > 0) {
+      state.usage.costUsd += stepCost
+    }
   }
   state.scannedSeq = limit
 }
@@ -567,23 +760,27 @@ function meterText(state, turn, step) {
       delta = `, ${signedShort(change)} ${since}`
     }
   }
+  const cacheNote = state.usage.cacheWrite > 0
+    ? `${short(state.usage.cacheRead)} cached, ${short(state.usage.cacheWrite)} write`
+    : `${short(state.usage.cacheRead)} cached`
   const parts = [
     `[freehand] turn ${turn}, step ${step}`,
     `context ${grouped(meter.contextTokens)} tokens${share}${qualifier}${delta}`,
-    `${short(state.usage.input)} in (${short(state.usage.cached)} cached) ${short(state.usage.output)} out`,
+    `${short(state.usage.input)} in (${cacheNote}) ${short(state.usage.output)} out`,
     `${elapsed(Date.now() - state.startedAt)} elapsed`,
   ]
   if (state.edits > 0) {
     const last = state.lastEdit === null ? '' : ` (last ${short(state.lastEdit.before)} -> ${short(state.lastEdit.after)})`
     parts.push(`${state.edits} context edit${state.edits === 1 ? '' : 's'}${last}`)
   }
-  const cost = state.prices === null
-    ? 0
-    : (state.usage.input / 1e6) * state.prices.input
-      + (state.usage.cached / 1e6) * state.prices.cacheRead
+  const cost = state.prices !== null
+    ? (state.usage.input / 1e6) * state.prices.input
+      + (state.usage.cacheRead / 1e6) * state.prices.cacheRead
+      + (state.usage.cacheWrite / 1e6) * state.prices.cacheWrite
       + (state.usage.output / 1e6) * state.prices.output
+    : state.usage.costUsd
   if (cost > 0) parts.push(`$${cost.toFixed(2)}`)
-  if (step === 1) parts.push(`context file: ${state.path}`)
+  if (step === 1) parts.push(`context file: ${displayContextPath(state)}`)
   const lines = [parts.join(' | ')]
   if (state.status !== null && state.statusFresh) lines.push(`[freehand] ${state.status}`)
   return lines.join('\n')
@@ -602,6 +799,7 @@ export function apply(ctx, config = {}) {
       input: Number(config.prices.input ?? 0),
       output: Number(config.prices.output ?? 0),
       cacheRead: Number(config.prices.cacheRead ?? config.prices.input ?? 0),
+      cacheWrite: Number(config.prices.cacheWrite ?? config.prices.input ?? 0),
     }
   const shellCandidates = Array.isArray(options.keepTools) && options.keepTools.length > 0
     ? options.keepTools
@@ -667,6 +865,10 @@ export function apply(ctx, config = {}) {
       return
     }
     restricted.add(session)
+    const state = states.get(session)
+    if (state !== undefined) {
+      state.toolsNote = 'unrestricted (failed to restrict inherited tools; see host logs)'
+    }
     warn(`could not keep any of ${shellCandidates.join(', ')}; the inherited tool list stays unrestricted`)
   }
 
@@ -684,7 +886,7 @@ export function apply(ctx, config = {}) {
       }
     }
     const state = {
-      path: isAbsolute(options.file) ? options.file : join(cwd, options.file),
+      path: resolveContextPath(cwd, options.file, session.id, options.sessionScoped),
       workspace: cwd,
       tokenMeter: serviceOf('tokenMeter'),
       prices,
@@ -692,7 +894,7 @@ export function apply(ctx, config = {}) {
       written: null,
       blocked: null,
       scannedSeq: Number(session.seq),
-      usage: { input: 0, output: 0, cached: 0 },
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0 },
       startedAt: Date.now(),
       edits: 0,
       keepTool: null,
@@ -719,6 +921,9 @@ export function apply(ctx, config = {}) {
       how_to_edit: HOW_TO_EDIT,
       tools: state.toolsNote,
       ...state.gitNote === null ? {} : { workspace: state.gitNote },
+      ...state.prices === null && state.usage.costUsd === 0
+        ? { pricing: 'dollar cost omitted (configure config.prices on the freehand-context row to display $)' }
+        : {},
       status,
       items,
     }
@@ -758,7 +963,7 @@ export function apply(ctx, config = {}) {
   }
 
   /** Adopt an edited file. Leaves `state.blocked` set when the edit cannot be applied. */
-  const adopt = (session, state, raw) => {
+  const adopt = async (session, state, raw) => {
     let document
     try {
       document = JSON.parse(raw)
@@ -772,10 +977,17 @@ export function apply(ctx, config = {}) {
     // replay needs the current order, and a guessed id must never be applied.
     const view = buildItems(session, options.maxItemChars)
     const knownSeqs = new Set((state.view ?? []).map(item => item.seq))
-    const plan = planEdits(view, document, knownSeqs, options)
+    const plan = planEdits(view, document, knownSeqs, options, state.workspace)
     if (plan.reject !== undefined) {
       state.blocked = raw
       state.status = `context edit not applied: ${plan.reject}. Your file is untouched; fix it and it applies on the next turn`
+      state.statusFresh = true
+      return
+    }
+    const admitted = await admitPlanImages(plan, serviceOf('attachments'))
+    if (admitted.reject !== undefined) {
+      state.blocked = raw
+      state.status = `context edit not applied: ${admitted.reject}. Your file is untouched; fix it and it applies on the next turn`
       state.statusFresh = true
       return
     }
@@ -805,6 +1017,25 @@ export function apply(ctx, config = {}) {
     ensureOneTool(agent)
   })
 
+  // Suppress Host-level `repeat-tool-reminder` injections on Freehand agents (A1 non-intervention).
+  if (options.suppressRepeatReminder !== false) {
+    ctx.on('tools/post-execute', async (_exec, _result, next) => {
+      const decision = await next()
+      if (decision === null || decision === undefined || !Array.isArray(decision.additionalContexts)) {
+        return decision
+      }
+      const filtered = decision.additionalContexts.filter(
+        message => message?.source?.kind !== 'repeat-tool-reminder',
+      )
+      if (filtered.length === decision.additionalContexts.length) return decision
+      if (filtered.length === 0) {
+        const { additionalContexts: _omitted, ...rest } = decision
+        return rest
+      }
+      return { ...decision, additionalContexts: filtered }
+    }, { prepend: true })
+  }
+
   ctx.on('agent/pre-step', async (payload, next) => {
     const { agent, turn, step } = payload
     const session = agent.session
@@ -820,7 +1051,7 @@ export function apply(ctx, config = {}) {
     // Adopt only a file this session wrote: a workspace can hold more than one session, and another
     // session's file must not be read as an edit of this one's context.
     if (state.written !== null && raw !== null && raw !== state.written && raw !== state.blocked) {
-      adopt(session, state, raw)
+      await adopt(session, state, raw)
     }
 
     // Re-mirror the surface, but never over an edit we could not apply.

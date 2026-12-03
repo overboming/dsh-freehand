@@ -17,9 +17,9 @@ import { apply } from '../index.js'
 import { FakeSession, makeContext } from './harness.mjs'
 
 const workdir = () => mkdtempSync(join(tmpdir(), 'freehand-feature-'))
-const contextPath = dir => join(dir, '.freehand/context.json')
-const readFile = dir => JSON.parse(readFileSync(contextPath(dir), 'utf8'))
-const writeFile = (dir, document) => writeFileSync(contextPath(dir), `${JSON.stringify(document, null, 1)}\n`)
+const contextPath = (dir, sessionId = 'session-1') => join(dir, '.freehand', sessionId, 'context.json')
+const readFile = (dir, sessionId = 'session-1') => JSON.parse(readFileSync(contextPath(dir, sessionId), 'utf8'))
+const writeFile = (dir, document, sessionId = 'session-1') => writeFileSync(contextPath(dir, sessionId), `${JSON.stringify(document, null, 1)}\n`)
 
 /** A session with one user turn, one assistant reply and one tool result. */
 function baseSession() {

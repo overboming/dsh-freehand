@@ -12,13 +12,19 @@ per turn.
   composition is restricted away, on each agent's own scope, once per session.
 - **One system prompt:** the Freehand text, registered with `complete: true`, so no harness
   identity, tool guidance, workflow section, or injected reminder joins it.
-- **Its context as a file:** `<workspace>/.freehand/context.json` mirrors the messages that will be
-  sent, each with the durable `seq` it came from. Changing an item's `text` replaces that message;
-  adding `{"replaces": [startSeq, endSeq], "text": "…"}` swaps a span for one message; dropping items
-  folds each run into a short note.
+- **Its context as a file:** `<workspace>/.freehand/<sessionId>/context.json` (isolated per session
+  by default; reported as `context file:` on step 1) mirrors the messages that will be sent, each
+  with the durable `seq` it came from. Changing an item's `text` replaces that message; adding
+  `{"replaces": [startSeq, endSeq], "text": "…"}` swaps a span for one message; dropping items folds
+  each run into a short note; adding `"images": ["path/to/image.png"]` on a `user` or `replaces`
+  item validates and persists the image via the Host `attachments` service as a native DSH image
+  block.
 - **One meter line per turn:** turn and step, context tokens and share of the route's window, how
-  much it grew since the last edit, cumulative input (cached) and output tokens, elapsed time, the
-  edits made so far, and the result of the last edit.
+  much it grew since the last edit, cumulative input (cached / cache-write) and output tokens,
+  elapsed time, the edits made so far, optional dollar cost (`config.prices` or host-reported
+  `usage.costUsd`), and the result of the last edit.
+- **Non-intervention:** Host-level `repeat-tool-reminder` injections are filtered out on Freehand
+  agents via `tools/post-execute` (`suppressRepeatReminder: true` by default).
 
 ## How edits are applied
 
@@ -38,8 +44,11 @@ Rules the plugin enforces locally instead of leaving them to the provider:
   the call id and the item.
 - An assistant reply cannot be rewritten in place (only covered by a span), and a tool result can
   be shortened but not dropped alone.
-- A pasted `data:image/…;base64,…` payload, or a long bare base64 blob, is refused: this file is
-  text, and images in DSH are durable attachments owned by the attachment service.
+- Existing items cannot be reordered in place: moving a `seq` item past another is refused with
+  guidance to rewrite the span via `"replaces": [startSeq, endSeq]`.
+- A pasted `data:image/…;base64,…` payload, or a long bare base64 blob, is refused in `text`; pass
+  local file paths via `"images": ["path/to/image.png"]` instead so the plugin can admit them
+  through the Host `attachments` service.
 
 ## Workspace hygiene
 
@@ -52,9 +61,9 @@ or read-only, the step carries on and the file reports why it was skipped.
 
 - Editing this package's `index.js` needs a DSH restart: the Host reuses the module generation it
   already imported.
-- One workspace holds one context file: two sessions opened on the same workspace share the path,
-  and the session that writes last owns it.
-- The Host's `repeat-tool-reminder` plugin still injects its own reminder after repeated identical
-  tool calls; that row is profile-level, not preset-level.
-- No dollar figure appears in the meter unless the row's `config.prices` sets per-million prices;
-  DSH keeps no universal price table.
+- Shell `maxTimeoutMs` (default 10 min) is owned by the Host's `@deepseek-ai/dsh-bash-local`
+  service, not `dsh-tool-bash`; raise `maxTimeoutMs` to `86400000` in your DSH profile if you need
+  24h commands.
+- DSH `0.2.x` keeps no universal USD price table; no dollar figure appears in the meter unless the
+  provider reports per-step cost on `usage` or the row's `config.prices` sets per-million prices
+  (`{ input, output, cacheRead, cacheWrite }`).

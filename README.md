@@ -9,7 +9,7 @@
 <a href="https://github.com/overboming/dsh-freehand/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/overboming/dsh-freehand?style=social" /></a>
 <a href="https://opensource.org/licenses/MIT"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg" /></a>
 <img alt="DSH 0.2.2-rc.5+" src="https://img.shields.io/badge/DSH-0.2.2--rc.5%2B-4d6bfe" />
-<img alt="Tests" src="https://img.shields.io/badge/tests-offline%20%C2%B7%2020%20checks-brightgreen" />
+<img alt="Tests" src="https://img.shields.io/badge/tests-offline%20%C2%B7%2027%20checks-brightgreen" />
 </div>
 
 <div align="center">
@@ -61,12 +61,12 @@ at the last stable cut.
 
 ## The context file
 
-`<workspace>/.freehand/context.json` mirrors the messages that will be sent, in order, each with the
+`<workspace>/.freehand/<sessionId>/context.json` (by default, isolated per session and reported as `context file:` on step 1) mirrors the messages that will be sent, in order, each with the
 durable id it came from:
 
 ```json
 {
-  "how_to_edit": ["…8 rules, rendered by the plugin…"],
+  "how_to_edit": ["…9 rules, rendered by the plugin…"],
   "tools": "bash only; every other tool this Host mounts is denied",
   "workspace": "added .freehand/ to .git/info/exclude",
   "status": "context edit applied: 1 change, 74,637 -> 9,681 context tokens.",
@@ -79,13 +79,14 @@ durable id it came from:
 }
 ```
 
-The model edits it with any tool it likes (`jq`, `python3`, `sed`), and three operations are honoured:
+The model edits it with any tool it likes (`jq`, `python3`, `sed`), and four operations are honoured:
 
 | What the model writes | What the harness does |
 | --- | --- |
 | changes an item's `text` | replaces that message in place |
 | adds `{"replaces": [startSeq, endSeq], "text": "…"}` | swaps that contiguous span for one message of its own |
 | drops items | folds each run of dropped items into one short note; a dropped tool result becomes `[pruned]`, because a tool call and its result must stay paired |
+| adds `"images": ["path/to/image.png"]` on a `user` or `replaces` item | validates the local image (PNG/JPEG/WebP/GIF), stores it via the Host `attachments` service, and injects a native DSH `{ type: 'image', attachment }` block for the next turn |
 
 ## How an edit becomes context
 
@@ -131,26 +132,25 @@ The preset mounts the plugin with defaults; override them on the `freehand-conte
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `file` | `.freehand/context.json` | context file, relative to the session working directory |
+| `file` | `.freehand/context.json` | context file path/template, relative to the session working directory (supports `{sessionId}`) |
+| `sessionScoped` | `true` | isolate each session under `.freehand/<sessionId>/context.json` so concurrent sessions never collide |
 | `meter` | `true` | append the per-turn meter line |
 | `maxItemChars` | `0` | truncate long item text in the file only (0 keeps everything) |
 | `maxBase64TextChars` | `2048` | refuse text that looks like a pasted base64 payload (0 disables) |
+| `maxImageBytes` | `10485760` | max bytes per local image referenced via `"images": [...]` (0 disables) |
 | `singleTool` | `true` | restrict every inherited tool away from this preset's agents |
 | `keepTools` | platform default | shell names to keep, tried in order (`['bash','pwsh']`, or `['pwsh','bash']` on Windows) |
 | `gitExclude` | `true` | record `.freehand/` in `.git/info/exclude` |
-| `prices` | `null` | `{ input, output, cacheRead }` per million tokens, to show a dollar figure in the meter |
+| `suppressRepeatReminder` | `true` | filter out Host-level `repeat-tool-reminder` injections on Freehand agents |
+| `prices` | `null` | `{ input, output, cacheRead, cacheWrite }` per million tokens (`cacheRead`/`cacheWrite` default to `input`); overrides host-reported cost when set |
 
 ## Limits
 
-- Image bytes in DSH are durable attachments owned by the attachment service, so this file carries
-  text only; a `data:image/…;base64,…` string is refused rather than sent as tens of thousands of
-  literal characters. Use the interface to attach an image.
-- One workspace holds one context file: two sessions opened on the same workspace share the path, and
-  the session that writes last owns it.
-- Editing the plugin itself needs a DSH restart — the Host reuses the module generation it already
-  imported.
-- The Host's `repeat-tool-reminder` plugin still injects its own reminder after repeated identical
-  tool calls; that row is profile-level, not preset-level.
+- Pasting raw `data:image/…;base64,…` into `text` is refused; pass local file paths via `"images": ["path/to/image.png"]` instead (requires the Host `attachments` service).
+- Existing items cannot be reordered in place on a DSH surface; moving an item past another is refused with instructions to rewrite the span via `"replaces": [startSeq, endSeq]`.
+- Shell `maxTimeoutMs` (default 10 min) is owned by the Host's `@deepseek-ai/dsh-bash-local` service rather than `dsh-tool-bash`; raise `maxTimeoutMs` to `86400000` in your DSH profile if you need 24h commands.
+- Editing the plugin itself needs a DSH restart — the Host reuses the module generation it already imported.
+- DSH `0.2.x` keeps no universal USD price table; set `config.prices` on the `freehand-context` row if your provider does not attach per-step cost to `usage`.
 
 ## Tests
 
@@ -158,11 +158,13 @@ The preset mounts the plugin with defaults; override them on the `freehand-conte
 npm test
 ```
 
-Two offline suites drive the plugin against a session whose surface semantics match
+Three offline suites drive the plugin against a session whose surface semantics match
 `@deepseek-ai/dsh-session` (append, positional replace, source citations): `test/offline.mjs` walks
 the whole edit flow, `test/features.mjs` covers span indexing and pairing, the tool restriction, git
-exclusion (plain repo and linked worktree), the text-only guard and the meter's growth figure. No
-model call, no network, no DSH process.
+exclusion (plain repo and linked worktree), the text-only guard and the meter's growth figure, and
+`test/parity.mjs` verifies separate `cacheRead`/`cacheWrite` billing, host cost & `config.prices`
+precedence, session-scoped isolation, multimodal `"images"` admission, reorder refusal, and
+`repeat-tool-reminder` suppression. No model call, no network, no DSH process.
 
 ## Credits
 

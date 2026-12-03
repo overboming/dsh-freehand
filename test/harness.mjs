@@ -79,12 +79,21 @@ export const tokensOf = session => Math.ceil(session.text().join('').length / 4)
  * A plugin context stand-in: listeners, services, logger, and a runner that walks one pre-step the
  * way `dsh-agent-loop` does (admitted messages in, decision out).
  */
-export function makeContext({ session, workdir, contextWindow = 180000, restrictImpl }) {
+export function makeContext({ session, workdir, contextWindow = 180000, restrictImpl, attachments = undefined }) {
   const preStep = []
   const status = []
+  const postExecute = []
   const ctx = {
-    on(event, handler) {
-      if (event === 'agent/pre-step') preStep.push({ handler, options: arguments[2] })
+    on(event, handler, options) {
+      const target = event === 'agent/pre-step'
+        ? preStep
+        : event === 'tools/post-execute'
+          ? postExecute
+          : null
+      if (target !== null) {
+        if (options?.prepend === true) target.unshift({ handler, options })
+        else target.push({ handler, options })
+      }
       if (event === 'agent/status') status.push(handler)
       return () => {}
     },
@@ -96,6 +105,7 @@ export function makeContext({ session, workdir, contextWindow = 180000, restrict
           contextPressure: () => ({ contextWindow }),
         }
       }
+      if (service === 'attachments') return attachments ?? undefined
       if (service === 'tools') return ctx.tools
       return undefined
     },
@@ -124,6 +134,13 @@ export function makeContext({ session, workdir, contextWindow = 180000, restrict
         ? { kind: 'enter', messages }
         : preStep[at].handler(payload, () => chain(at + 1, messages)))
       return chain(0, payload.messages ?? [])
+    },
+    /** Run one `tools/post-execute` waterfall and return its decision. */
+    async runPostExecute(exec, result, baseDecision = { kind: 'accept' }) {
+      const chain = async (at) => (at >= postExecute.length
+        ? baseDecision
+        : postExecute[at].handler(exec, result, () => chain(at + 1)))
+      return chain(0)
     },
   }
   return ctx

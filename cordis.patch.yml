@@ -25,7 +25,7 @@
 
                 Tool: bash. Every command sets its own timeout with timeoutMs.
 
-                Your context is a file: .freehand/context.json in your working directory. The framework rewrites it after every turn with the messages you will be sent. Read it, and edit it with any tool you like: change an item's text to replace it, drop items you no longer need, or add an item with "replaces": [startSeq, endSeq] to swap a span for your own summary. If the file changes, your version is what gets sent next. The file's "how_to_edit" field states the exact rules the framework enforces.
+                Your context is a file under .freehand/ in your working directory (its exact path is given as "context file:" in the first meter line). The framework rewrites it after every turn with the messages you will be sent. Read it, and edit it with any tool you like: change an item's text to replace it, drop items you no longer need, or add an item with "replaces": [startSeq, endSeq] to swap a span for your own summary. Good context management should reduce overhead and remove irrelevant information from the context so you can stay more focused and do better work. To view a local image, add a user item with "images": ["path/to/image.png"] to the context file; you will see it on the next turn. If the file changes, your version is what gets sent next. The file's "how_to_edit" field states the exact rules the framework enforces.
 
                 After every turn the framework appends one line with the turn number, the current context size, the tokens and elapsed time so far, and how many edits you have made. When the task is done, reply without calling a tool: that reply ends the task, so say what was produced and where.
           - id: tool-bash

@@ -26,7 +26,7 @@ session.append('tool/result', { message: { id: 't1', role: 'tool', content: [{ t
 const ctx = makeContext({ session, workdir })
 apply(ctx, { file: '.freehand/context.json' })
 ctx.running()
-const contextPath = join(workdir, '.freehand/context.json')
+const contextPath = join(workdir, '.freehand/session-1/context.json')
 
 console.log('== step 1: mirror the context and append the meter =========================')
 let decision = await ctx.step({ agent: { session, ctx }, turn: 1, step: 1, messages: [user], signal: { aborted: false } })

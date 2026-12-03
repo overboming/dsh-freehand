@@ -81,20 +81,23 @@ checks locally instead, because a rejected request costs a whole turn and teache
 | Freehand | This port | Why |
 | --- | --- | --- |
 | the file is the request | the file mirrors the surface; edits become durable replacements | DSH requests are frozen |
-| delete anything, let the API complain | assistant replies can only be covered by a span; tool results are shortened, not dropped | keeps replay and pairing intact, and fails cheaper |
-| dollar figure per turn | tokens by default; `config.prices` adds dollars | DSH keeps no universal price table |
-| a container per run | one context file per workspace | a session id in the path would make it unpredictable for the model to find |
-| images pasted into the transcript | refused; images stay durable attachments | an image block references attachment-owned bytes, not base64 text |
+| delete or reorder anything, let the API complain | assistant replies can only be covered by a span; tool results are shortened, not dropped; in-place reordering is refused in favour of `"replaces"` | keeps replay and pairing intact, and fails cheaper |
+| dollar figure per turn | tokens by default; host `usage.costUsd` or `config.prices` adds dollars | DSH `0.2.x` keeps no universal price table |
+| a container per run | session-scoped `.freehand/<sessionId>/context.json` (reported on step 1) | isolates concurrent sessions in the same workspace |
+| images pasted into the transcript | `"images": ["path/to/image.png"]` admitted via Host `attachments` service; raw base64 in `text` is refused | DSH image blocks reference durable attachments, not raw base64 text |
+| no runtime reminders | `suppressRepeatReminder: true` filters Host `repeat-tool-reminder` on `tools/post-execute` | keeps A1 non-intervention without mutating the user's global profile |
 | no workspace instructions | no injected instructions either (`complete: true`) | the model can `cat AGENTS.md` if it decides to — that is the point |
 | no runtime context | working directory, sandbox and approval policy still reach the model | without them the model writes commands the sandbox refuses: correctness, not scaffolding |
 
 ## Verification
 
-Two offline suites run the plugin against a session stand-in whose surface semantics match
+Three offline suites run the plugin against a session stand-in whose surface semantics match
 `@deepseek-ai/dsh-session` (append, positional replace, and the requirement that a replacement cites
 everything it shadows). They cover the whole edit flow, span indexing across a previous edit, both
 directions of the pairing rule, the one-shot cross-platform tool restriction, git exclusion for a
-plain repository and a linked worktree, the text-only guard, and the meter's growth figure.
+plain repository and a linked worktree, the text-only guard, the meter's growth figure, separate
+`cacheRead`/`cacheWrite` billing, session-scoped isolation, multimodal `"images"` admission, reorder
+refusal, and `repeat-tool-reminder` suppression.
 
 Beyond that, the port was exercised in real sessions on DSH `0.2.2-rc.5`: a model pruned its own
 context from 74,637 to 49,681 priced tokens, a second run over the same workspace landed a span whose
