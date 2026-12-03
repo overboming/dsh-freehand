@@ -2,7 +2,7 @@
  * Offline self-test for the Freehand context plugin, against a stand-in session whose surface
  * semantics match @deepseek-ai/dsh-session (append, positional replace, source citations).
  *
- *   node freehand/dsh-freehand-preset/test/offline.mjs
+ *   node test/offline.mjs
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
@@ -101,8 +101,7 @@ console.log('meter:', meter4.split('\n').at(-1).slice(0, 120))
 assert.ok(meter4.includes('not valid JSON'), 'the meter names the failure')
 
 console.log('\n== an unknown seq is refused ==============================================')
-const repaired = JSON.parse(readFileSync(contextPath.replace('context.json', 'context.json'), 'utf8').replace('{ this is not json', '{}')) ?? {}
-repaired.items = [{ seq: 999, role: 'user', text: 'gone' }]
+const repaired = { items: [{ seq: 999, role: 'user', text: 'gone' }] }
 writeFileSync(contextPath, `${JSON.stringify(repaired, null, 1)}\n`)
 await ctx.step({ agent: { session, ctx }, turn: 1, step: 7, messages: [], signal: { aborted: false } })
 const meter5 = session.messages().at(-1).content[0].text

@@ -28,7 +28,7 @@
  * - Items appended after the model last read the file are never treated as deleted by it, and a
  *   `seq` the model could not have seen is refused rather than guessed at.
  *
- * @module @local/dsh-freehand-preset
+ * @module dsh-freehand
  */
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
@@ -999,6 +999,14 @@ export function apply(ctx, config = {}) {
       state.blocked = raw
       state.status = `context edit not applied: the session refused a replacement (${error.message})`
       state.statusFresh = true
+      return
+    }
+    if (committed === 0) {
+      if (plan.notes.length > 0) {
+        state.status = `no context changes applied. Notes: ${plan.notes.join('; ')}.`
+        state.statusFresh = true
+      }
+      write(state, buildItems(session, options.maxItemChars), state.status)
       return
     }
     const after = measure(session, state).contextTokens

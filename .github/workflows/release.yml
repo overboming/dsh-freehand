@@ -47,9 +47,7 @@ jobs:
           fi
 
       - name: Offline suites
-        run: |
-          node test/offline.mjs
-          node test/features.mjs
+        run: npm test
 
       - name: Manifest and syntax
         run: |

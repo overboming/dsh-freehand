@@ -7,7 +7,7 @@
  *   4. the text-only guard against pasted base64 payloads;
  *   5. the meter's growth-since-last-edit figure.
  *
- *   node freehand/dsh-freehand-preset/test/features.mjs
+ *   node test/features.mjs
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
@@ -225,7 +225,6 @@ await test('the tool restriction is registered once and follows the local shell'
 
   // A second agent in the same composition gets its own restriction.
   const other = baseSession()
-  ctx.running.call(null)
   const otherCtx = makeContext({ session: other, workdir: dir, restrictImpl: filter => (filter.allow ?? []).includes('pwsh') })
   apply(otherCtx, { file: '.freehand/context.json', gitExclude: false })
   otherCtx.running()

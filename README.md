@@ -25,7 +25,7 @@ keeps exactly three things:
 
 | Pillar | In this preset |
 | --- | --- |
-| **A short descriptive prompt** | ~225 words describing only how the runtime works, registered with `complete: true` — no harness identity, no workflow, no reminders |
+| **A short descriptive prompt** | ~285 words describing only how the runtime works, registered with `complete: true` — no harness identity, no workflow, no reminders |
 | **One shell** | `bash` (or `pwsh` on a composition that mounts only that), with a `timeoutMs` the model picks per command; every other tool a Host injects is restricted away |
 | **A meter, and its own memory** | the conversation is a file the model edits; every turn ends with one line carrying the context size, tokens, elapsed time, and how much it grew since the last curation |
 

@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Multimodal image viewing via `"images": ["path/to/image.png"]` on `user` and `replaces` items: validates local PNG/JPEG/WebP/GIF files (with `maxImageBytes`, default 10 MiB), admits them through the Host `attachments` service as native `{ type: 'image', attachment }` blocks, and mirrors `imageCount` alongside `hasImages`.
+- Session-scoped context file isolation (`sessionScoped: true` by default, resolving to `.freehand/<sessionId>/context.json`, with `{sessionId}` template support and workspace-relative path display on step 1).
+- `suppressRepeatReminder` option (default `true`) filtering Host-level `repeat-tool-reminder` injections on Freehand agents via `tools/post-execute`.
+- Defensive consumption of host-reported per-step `usage.costUsd` / `totalCostUsd` / `cost` (with explicit `config.prices` taking precedence), plus a `pricing` hint in `context.json` when no dollar pricing is active.
+- Offline parity test suite (`test/parity.mjs`).
+
+### Fixed
+
+- Separate `cacheReadTokens` and `cacheWriteTokens` accounting and billing (`config.prices.cacheWrite` now defaults to `input` instead of `cacheRead`).
+- Honest `tools` status (`unrestricted (...)`) in `context.json` when `ensureOneTool()` fails all shell candidates.
+- Explicit atomic refusal when existing `seq` items are reordered (guiding the model to use `"replaces": [startSeq, endSeq]`), and fixed `pos` sorting for `ranges` in `commitPlan()`.
+- Avoid incrementing `state.edits` on no-op reformats (`committed === 0`).
+
 ## [0.1.0] — 2026-12-03
 
 First public release: the Freehand preset for DeepSeek Harness, ported from
