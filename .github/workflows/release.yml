@@ -69,9 +69,11 @@ jobs:
             echo "dsh-freehand@$version is already on npm; nothing to publish"
             exit 0
           fi
-          # No bootstrap token and no OIDC token to exchange: publish later, keep the release.
-          if [ -z "${NODE_AUTH_TOKEN:-}" ] && [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
-            echo "::notice::No NPM_TOKEN secret and no trusted publisher; skipping the npm publish (the GitHub release still opens)"
+          # CI publishing needs the repository secret NPM_TOKEN (a token with write access to this
+          # package). Without it the release still opens and the npm step is skipped, so a tag never
+          # turns red just because the credential is missing.
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::notice::No NPM_TOKEN secret; skipping the npm publish (the GitHub release still opens)"
             exit 0
           fi
           case "$version" in
