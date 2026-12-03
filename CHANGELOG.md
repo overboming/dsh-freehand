@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] — 2026-12-03
+
 ### Added
 
 - Multimodal image viewing via `"images": ["path/to/image.png"]` on `user` and `replaces` items: validates local PNG/JPEG/WebP/GIF files (with `maxImageBytes`, default 10 MiB), admits them through the Host `attachments` service as native `{ type: 'image', attachment }` blocks, and mirrors `imageCount` alongside `hasImages`.
@@ -50,5 +52,6 @@ First public release: the Freehand preset for DeepSeek Harness, ported from
 - Offline test suites (`test/offline.mjs`, `test/features.mjs`) driving the plugin against a session
   stand-in with surface semantics matching `@deepseek-ai/dsh-session`.
 
-[Unreleased]: https://github.com/overboming/dsh-freehand/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/overboming/dsh-freehand/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/overboming/dsh-freehand/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/overboming/dsh-freehand/releases/tag/v0.1.0
